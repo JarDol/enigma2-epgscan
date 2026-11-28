@@ -1,6 +1,7 @@
 package pl.jardol.e2stream
 
 import android.app.Application
+import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
@@ -29,13 +30,29 @@ import javax.net.ssl.SSLSocket
 class AndroidRemotePairingLifecycleTest {
     @Test fun activePairingSurvivesSettingsRecreation() = runPairing(finishForBackground = false)
 
-    @Test fun activePairingKeepsSettingsAndLocksOnBackground() = runPairing(finishForBackground = true)
+    @Test fun systemPairingReturnsWithoutAskingForSettingsPin() =
+        runPairing(finishForBackground = true)
 
-    private fun runPairing(finishForBackground: Boolean) {
+    @Test fun detectedUserDepartureStillRequiresSettingsPin() =
+        runPairing(finishForBackground = true, userLeaves = true)
+
+    @Test fun screenOffDuringPairingStillRequiresSettingsPin() =
+        runPairing(finishForBackground = true, screenOff = true)
+
+    @Test fun pairingExceptionExpiresAtSettingsPinTimeout() =
+        runPairing(finishForBackground = true, expireUnlock = true)
+
+    @Test fun pairingExceptionExpiresWithPairingSession() =
+        runPairing(finishForBackground = true, expireSession = true)
+
+    private fun runPairing(finishForBackground: Boolean, userLeaves: Boolean = false,
+                           screenOff: Boolean = false, expireUnlock: Boolean = false,
+                           expireSession: Boolean = false) {
         val application = RuntimeEnvironment.getApplication()
         val prefs = Prefs(application)
         if (finishForBackground) {
             prefs.pin = "1234"
+            prefs.pinMin = if (expireSession) 5 else 1
             PinLock.unlock(prefs)
             PinLock.watch(application)
         }
@@ -90,10 +107,16 @@ class AndroidRemotePairingLifecycleTest {
             assertTrue(start, start.contains("Enter PIN"))
             val code = pin.poll(5, TimeUnit.SECONDS) ?: error("No pairing PIN")
             if (finishForBackground) {
+                if (userLeaves) SettingsActivity::class.java.getDeclaredMethod("onUserLeaveHint")
+                    .apply { isAccessible = true }.invoke(before)
                 controller.pause().stop()
                 assertFalse(before.isFinishing)
                 assertFalse(PinLock.isUnlocked(prefs))
                 assertSame(session, AndroidRemotePairingSession.pending())
+                if (screenOff) {
+                    application.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+                    shadowOf(Looper.getMainLooper()).idle()
+                }
             } else {
                 controller.recreate()
                 val after = controller.get()
@@ -105,12 +128,25 @@ class AndroidRemotePairingLifecycleTest {
             assertTrue(saved.poll(5, TimeUnit.SECONDS)!!.privateKey.isNotEmpty())
             server.get(5, TimeUnit.SECONDS)
             if (finishForBackground) {
+                if (expireUnlock || expireSession) {
+                    val result = AndroidRemotePairingSession::class.java.getDeclaredField("result").apply { isAccessible = true }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (result.get(session) == null && System.nanoTime() < deadline) {
+                        Thread.sleep(20)
+                        shadowOf(Looper.getMainLooper()).idle()
+                    }
+                    assertEquals(true, result.get(session))
+                }
+                if (expireUnlock) shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.SECONDS)
+                if (expireSession) shadowOf(Looper.getMainLooper()).idleFor(180, TimeUnit.SECONDS)
                 controller.restart().start().resume().visible()
                 assertSame(before, controller.get())
-                assertFalse(PinLock.isUnlocked(prefs))
-                val dialog = TvDialog.top() ?: error("Settings PIN prompt missing")
-                for (key in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
-                    dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                if (userLeaves || screenOff || expireUnlock || expireSession) {
+                    assertFalse(PinLock.isUnlocked(prefs))
+                    val dialog = TvDialog.top() ?: error("Settings PIN prompt missing")
+                    for (key in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
+                        dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                    }
                 }
                 assertTrue(PinLock.isUnlocked(prefs))
             }
@@ -171,6 +207,21 @@ class AndroidRemotePairingLifecycleTest {
             session.stop()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(listOf(false), results)
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test fun expiryWhileDetachedIsReportedOnReturn() {
+        val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
+        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts)
+        val results = mutableListOf<Boolean>()
+        try {
+            session.start()
+            shadowOf(Looper.getMainLooper()).idleFor(180, TimeUnit.SECONDS)
+            session.attach { results += it }
+            assertEquals(listOf(false), results)
+            assertNull(AndroidRemotePairingSession.pending())
         } finally {
             session.stop()
         }

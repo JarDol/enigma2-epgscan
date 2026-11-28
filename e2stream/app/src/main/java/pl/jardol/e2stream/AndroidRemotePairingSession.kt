@@ -2,6 +2,7 @@ package pl.jardol.e2stream
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 internal class AndroidRemotePairingSession(
     address: String,
@@ -19,8 +20,10 @@ internal class AndroidRemotePairingSession(
     private var result: Boolean? = null
     private var cancelled = false
     @Volatile private var pinStarted = false
+    private var expiresAt = 0L
     private val expiry = Runnable {
         val onExpired = if (result == null) listener else null
+        if (result == null) result = false
         stop()
         onExpired?.invoke(false)
     }
@@ -44,10 +47,12 @@ internal class AndroidRemotePairingSession(
     }, onPinRequest = { pinStarted = true })
     val url: String get() = server.url
     val keepInBackground: Boolean get() = pinStarted && !cancelled
+    val withinPairingWindow: Boolean get() = keepInBackground && SystemClock.elapsedRealtime() < expiresAt
 
     fun start() {
         active?.stop()
         active = this
+        expiresAt = SystemClock.elapsedRealtime() + 180_000
         ui.postDelayed(expiry, 180_000)
         server.start()
     }

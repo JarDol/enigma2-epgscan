@@ -36,7 +36,7 @@ object PinLock {
     /**
      * Liczy widoczne ekrany aplikacji; gdy żaden nie jest widoczny (ekran główny, inna aplikacja,
      * wyłączony telewizor) — blokada i zamknięcie ustawień, poza trwającym parowaniem Android TV.
-     * Przy powrocie do zachowanych ustawień PIN jest wymagany ponownie.
+     * Przy parowaniu możliwe jest ograniczone czasowo przywrócenie odblokowania.
      */
     fun watch(app: android.app.Application) {
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {

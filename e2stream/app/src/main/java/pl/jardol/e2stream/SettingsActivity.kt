@@ -6,14 +6,18 @@ import android.app.Dialog
 import android.app.admin.DevicePolicyManager
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
@@ -67,6 +71,15 @@ class SettingsActivity : Activity() {
     private var androidRemoteDialog: Dialog? = null
     private var androidRemoteGeneration = 0
     private var resumeAndroidRemotePairing = false
+    private var pairingUnlockCandidate: AndroidRemotePairingSession? = null
+    private var pairingUnlockUntil = 0L
+    private var pairingScreenReceiverRegistered = false
+    private var userLeaving = false
+    private val pairingScreenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) pairingUnlockCandidate = null
+        }
+    }
     private var shareSession: LocalShareSession? = null
     private var sleepPermissionPending = false
     private val adapter = Adapter()
@@ -534,6 +547,18 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val candidate = pairingUnlockCandidate
+        pairingUnlockCandidate = null
+        if (pairingScreenReceiverRegistered) {
+            unregisterReceiver(pairingScreenReceiver)
+            pairingScreenReceiverRegistered = false
+        }
+        if (!userLeaving && candidate != null && candidate === androidRemoteSession &&
+            candidate.withinPairingWindow && SystemClock.elapsedRealtime() < pairingUnlockUntil &&
+            (getSystemService(POWER_SERVICE) as PowerManager).isInteractive) {
+            PinLock.unlock(p)
+        }
+        userLeaving = false
         if (resumeAndroidRemotePairing) {
             resumeAndroidRemotePairing = false
             fun resumePairing() {
@@ -655,11 +680,26 @@ class SettingsActivity : Activity() {
         else { pendingWakeEnable = false; toast(getString(R.string.message_without_notifications_reminders_may_not_appear_on_scree)) }
     }
 
+    override fun onUserLeaveHint() {
+        userLeaving = true
+        pairingUnlockCandidate = null
+        super.onUserLeaveHint()
+    }
+
     override fun onPause() {
         super.onPause()
-        if (androidRemoteSession?.keepInBackground == true) {
+        val session = androidRemoteSession
+        if (session?.keepInBackground == true) {
             resumeAndroidRemotePairing = true
-            androidRemoteSession?.detach()
+            session.detach()
+            if (!userLeaving && PinLock.isUnlocked(p) &&
+                (getSystemService(POWER_SERVICE) as PowerManager).isInteractive) {
+                pairingUnlockCandidate = session
+                val limit = if (p.pinMin > 0) p.pinMin.toLong() * 60_000 else 180_000L
+                pairingUnlockUntil = SystemClock.elapsedRealtime() + minOf(limit, 180_000L)
+                registerReceiver(pairingScreenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+                pairingScreenReceiverRegistered = true
+            }
         }
         cancelSleepTest()
         ui.removeCallbacks(relock)
@@ -670,6 +710,11 @@ class SettingsActivity : Activity() {
     internal fun preserveForAndroidPairing() = androidRemoteSession?.keepInBackground == true
 
     override fun onDestroy() {
+        if (pairingScreenReceiverRegistered) {
+            unregisterReceiver(pairingScreenReceiver)
+            pairingScreenReceiverRegistered = false
+        }
+        pairingUnlockCandidate = null
         stopPhilipsPairing()
         if (androidRemoteSession != null &&
             (isChangingConfigurations || androidRemoteSession?.keepInBackground == true)) {
