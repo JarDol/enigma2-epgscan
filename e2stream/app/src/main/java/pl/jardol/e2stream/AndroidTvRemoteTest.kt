@@ -170,7 +170,7 @@ internal class AndroidTvRemoteTest(
         close()
     }
 
-    fun standby(beforeSend: () -> Unit): Boolean {
+    fun standby(device: AndroidRemoteDevice, beforeSend: () -> Unit): Boolean = device.use {
         if (!paired) throw IOException("Not paired")
         val peer = peerCertificate ?: throw IOException("Missing TV certificate")
         var stage = "connect"
@@ -179,6 +179,7 @@ internal class AndroidTvRemoteTest(
                 val input = socket.inputStream
                 val output = socket.outputStream
                 var features = 35
+                var active = false
                 repeat(30) {
                     stage = "read remote message"
                     val message = Wire.parse(Wire.read(input))
@@ -198,6 +199,7 @@ internal class AndroidTvRemoteTest(
                         2 in message -> {
                             stage = "send active features"
                             Wire.write(output, Wire.message { bytes(2, Wire.message { number(1, features) }) })
+                            active = true
                         }
                         8 in message -> {
                             val ping = Wire.parse(message.getValue(8)).int(1) ?: 0
@@ -206,16 +208,30 @@ internal class AndroidTvRemoteTest(
                         }
                         3 in message -> throw IOException("Android TV Remote reported an error")
                         40 in message -> {
+                            if (!active) throw IOException("Android TV Remote features not ready")
                             val on = Wire.parse(message.getValue(40)).int(1) == 1
                             if (!on) {
                                 stage = "close connection (already off)"
                                 return false
                             }
+                            stage = "wait for virtual remote"
+                            device.awaitRemote()
+                            if (!device.isInteractive()) return false
                             beforeSend()
+                            if (!device.isInteractive()) return false
                             stage = "send POWER"
                             Wire.write(output, Wire.message { bytes(10, Wire.message { number(1, 26); number(2, 3) }) })
-                            stage = "close connection after POWER"
-                            return true
+                            stage = "confirm sleep"
+                            if (device.awaitSleep()) return true
+                            if (!device.isInteractive()) return true
+                            beforeSend()
+                            if (!device.isInteractive()) return true
+                            AppLog.i("Android TV Remote: first POWER not confirmed, retrying")
+                            stage = "retry POWER"
+                            Wire.write(output, Wire.message { bytes(10, Wire.message { number(1, 26); number(2, 3) }) })
+                            stage = "confirm sleep after retry"
+                            if (device.awaitSleep()) return true
+                            throw IOException("Android TV did not confirm sleep")
                         }
                     }
                 }

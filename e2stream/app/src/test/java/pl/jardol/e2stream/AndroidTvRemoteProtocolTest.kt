@@ -2,6 +2,9 @@ package pl.jardol.e2stream
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.spongycastle.asn1.x500.X500Name
 import org.spongycastle.cert.jcajce.JcaX509CertificateConverter
 import org.spongycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -24,6 +27,8 @@ import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE)
 class AndroidTvRemoteProtocolTest {
     internal fun servers(): Pair<SSLServerSocket, SSLServerSocket> {
         val provider = BouncyCastleProvider()
@@ -68,6 +73,16 @@ class AndroidTvRemoteProtocolTest {
     @Test fun recordingGuardPreventsPower() = runSession(on = true, blocked = true)
     @Test fun pairsAndSendsPowerThroughRelay() = runSession(on = true, blocked = false, withRelay = true)
     @Test fun restoredPairingSendsPowerThroughRelay() = runSession(on = true, blocked = false, withRelay = true, restore = true)
+    @Test fun retriesWhenFirstPowerDoesNotSleep() = runSession(on = true, blocked = false, attempts = 2)
+    @Test fun failsWithoutSendingWhenVirtualRemoteIsNotReady() = runSession(on = true, blocked = false, ready = false)
+    @Test fun failsWhenBothAttemptsLeaveDeviceAwake() = runSession(on = true, blocked = false, attempts = 2, sleeps = false)
+    @Test fun recordingGuardIsRecheckedBeforeRetry() = runSession(on = true, blocked = false, attempts = 1, blockRetry = true)
+    @Test fun doesNotSendPowerIfDeviceSleepsWhileRemoteIsConnecting() =
+        runSession(on = true, blocked = false, attempts = 0, sleeps = false, asleepAtCheck = 1)
+    @Test fun doesNotRetryIfDeviceSleepsAfterFirstAttempt() =
+        runSession(on = true, blocked = false, attempts = 1, sleeps = false, asleepAtCheck = 3)
+    @Test fun rejectsPowerStateBeforeFeaturesAreActive() =
+        runSession(on = true, blocked = false, attempts = 0, activate = false)
 
     @Test fun relayAuthenticatesBeforeStartingTls() {
         val relayServer = java.net.ServerSocket(0)
@@ -121,7 +136,11 @@ class AndroidTvRemoteProtocolTest {
         }
     }
 
-    private fun runSession(on: Boolean, blocked: Boolean, withRelay: Boolean = false, restore: Boolean = false) {
+    private fun runSession(
+        on: Boolean, blocked: Boolean, withRelay: Boolean = false, restore: Boolean = false,
+        attempts: Int = 1, ready: Boolean = true, sleeps: Boolean = true, blockRetry: Boolean = false,
+        asleepAtCheck: Int = Int.MAX_VALUE, activate: Boolean = true,
+    ) {
         val (pairServer, remoteServer) = servers()
         val executor = Executors.newSingleThreadExecutor()
         val relayExecutor = Executors.newCachedThreadPool()
@@ -173,15 +192,18 @@ class AndroidTvRemoteProtocolTest {
                     bytes(1, Wire.message { number(1, 35) })
                 })
                 assertTrue(1 in Wire.parse(Wire.read(socket.inputStream)))
-                Wire.write(socket.outputStream, Wire.message { bytes(2, byteArrayOf()) })
-                assertTrue(2 in Wire.parse(Wire.read(socket.inputStream)))
+                if (activate) {
+                    Wire.write(socket.outputStream, Wire.message { bytes(2, byteArrayOf()) })
+                    assertTrue(2 in Wire.parse(Wire.read(socket.inputStream)))
+                }
                 Wire.write(socket.outputStream, Wire.message { bytes(40, Wire.message { number(1, if (on) 1 else 0) }) })
-                if (on && !blocked) {
+                repeat(if (on && !blocked && ready) attempts else 0) {
                     val message = Wire.parse(Wire.read(socket.inputStream))
                     val key = Wire.parse(message.getValue(10))
                     assertEquals(26, key.int(1))
                     assertEquals(3, key.int(2))
-                } else assertEquals(-1, socket.inputStream.read())
+                }
+                assertEquals(-1, socket.inputStream.read())
             }
         }
         try {
@@ -196,17 +218,34 @@ class AndroidTvRemoteProtocolTest {
             client.confirmPin(code.poll(5, TimeUnit.SECONDS) ?: error("No pairing code"))
             val pairedClient = if (restore) AndroidTvRemoteTest("127.0.0.1", pairServer.localPort,
                 remoteServer.localPort, connector, client.credentials()) else client
-            var checked = false
-            try {
-                pairedClient.standby {
-                    checked = true
-                    if (blocked) throw IllegalStateException("Recording")
+            var checked = 0
+            var checks = 0
+            var interactiveChecks = 0
+            var closed = false
+            val device = object : AndroidRemoteDevice {
+                override fun awaitRemote() {
+                    if (!ready) throw java.io.IOException("Not ready")
                 }
-                assertFalse(blocked)
-            } catch (e: IllegalStateException) {
-                assertTrue(blocked)
+                override fun isInteractive() = ++interactiveChecks < asleepAtCheck
+                override fun awaitSleep(): Boolean {
+                    checks++
+                    return sleeps && !blockRetry && checks >= attempts
+                }
+                override fun close() { closed = true }
             }
-            assertEquals(on, checked)
+            try {
+                pairedClient.standby(device) {
+                    checked++
+                    if (blocked || (blockRetry && checked == 2)) throw IllegalStateException("Recording")
+                }
+                assertTrue(!blocked && ready && activate && (sleeps || asleepAtCheck != Int.MAX_VALUE) && !blockRetry)
+            } catch (e: IllegalStateException) {
+                assertTrue(blocked || blockRetry)
+            } catch (e: java.io.IOException) {
+                assertTrue(!ready || !sleeps || !activate)
+            }
+            assertEquals(if (!on || !ready || !activate || asleepAtCheck == 1) 0 else if (blockRetry) 2 else if (blocked) 1 else attempts, checked)
+            assertTrue(closed)
             run.get(10, TimeUnit.SECONDS)
             relayRun?.get(10, TimeUnit.SECONDS)
         } catch (e: Exception) {

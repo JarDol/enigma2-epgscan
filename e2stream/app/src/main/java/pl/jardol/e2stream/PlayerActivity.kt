@@ -2190,7 +2190,7 @@ class PlayerActivity : Activity() {
                             val address = PhilipsSleepTest.deviceAddress().ifEmpty { throw java.io.IOException("No local address") }
                             val plugin = PluginApi(prefs)
                             alreadyOff = !AndroidTvRemoteTest(address, relay = { port -> plugin.androidRemoteRelay(port) },
-                                credentials = credentials).standby { checkRecording() }
+                                credentials = credentials).standby(LocalAndroidRemoteDevice(applicationContext)) { checkRecording() }
                         }
                         "philips" -> {
                             val credentials = store.philips() ?: throw java.io.IOException("Philips not paired")
@@ -2214,6 +2214,7 @@ class PlayerActivity : Activity() {
                             sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
                         } else if (failure == null) {
                             AppLog.i(if (alreadyOff) "uśpienie $method: urządzenie było już wyłączone"
+                                else if (method == "remote") "uśpienie $method: potwierdzone"
                                 else "uśpienie $method: polecenie wysłane")
                             finishAndRemoveTask()
                         } else {

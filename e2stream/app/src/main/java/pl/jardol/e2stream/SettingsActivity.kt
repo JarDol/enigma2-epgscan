@@ -1044,11 +1044,11 @@ class SettingsActivity : Activity() {
                             AndroidTvRemoteTest(PhilipsSleepTest.deviceAddress(),
                                 relay = { port -> PluginApi(p).androidRemoteRelay(port) }, credentials = it)
                         } ?: throw java.io.IOException("Android TV Remote not paired")
-                        val sent = client.standby {
+                        val sent = client.standby(LocalAndroidRemoteDevice(applicationContext)) {
                             if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty())
                                 throw PhilipsRecordingException()
                         }
-                        AppLog.i(if (sent) "Android TV Remote sleep test: POWER sent" else "Android TV Remote sleep test: device already off")
+                        AppLog.i(if (sent) "Android TV Remote sleep test: sleep confirmed" else "Android TV Remote sleep test: device already off")
                     }, R.string.sleep_remote_failed) {}
                 }
                 sleepTestMode == SleepTestMode.ACCESSIBILITY -> {
