@@ -123,6 +123,28 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun oldBackupWithDeviceSleepEnabledKeepsAdministratorMethod() {
+        prefs.sleepMethod = "remote"
+        val saved = JSONObject().put("sleepDeviceOnIdle", true)
+        SyncManager.restore(SyncManager.Profile("device.json", "TV", "TV", 0, JSONObject(), saved))
+        assertEquals(true, prefs.sleepDeviceOnIdle)
+        assertEquals("admin", prefs.sleepMethod)
+    }
+
+    @Test
+    fun restoredExplicitSleepMethodIsNotMigrated() {
+        val saved = JSONObject().put("sleepDeviceOnIdle", true).put("sleepMethod", "philips")
+        SyncManager.restore(SyncManager.Profile("device.json", "TV", "TV", 0, JSONObject(), saved))
+        assertEquals("philips", prefs.sleepMethod)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInvalidSleepMethodInBackup() {
+        val saved = JSONObject().put("sleepMethod", "unsupported")
+        SyncManager.restore(SyncManager.Profile("device.json", "TV", "TV", 0, JSONObject(), saved))
+    }
+
+    @Test
     fun additionalDiscoverySubnetIsBackedUpAndRestored() {
         prefs.discoverySubnet = "192.168.20.0/24"
         val saved = JSONObject().put("discoverySubnet", SettingsBackup.values(prefs)["discoverySubnet"])

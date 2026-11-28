@@ -171,6 +171,11 @@ object SyncManager {
                 "Nieprawidłowa dodatkowa podsieć IPv4 w kopii"
             }
         }
+        if (k == "sleepMethod") {
+            require(v is String && v in setOf("remote", "philips", "admin")) {
+                "Nieprawidłowa metoda uśpienia w kopii"
+            }
+        }
         when (v) {
             is Boolean -> e.putBoolean(k, v)
             is Int -> e.putInt(k, v)
@@ -422,6 +427,9 @@ object SyncManager {
             if (!isDeviceKey(k)) continue
             if (p.backup?.has(k) == true) continue
             put(ed, k, p.data.optJSONObject(k)?.opt("v")); n++
+        }
+        if (p.backup?.has("sleepMethod") == false && p.backup.opt("sleepDeviceOnIdle") == true) {
+            ed.putString("sleepMethod", "admin")
         }
         if (p.backup?.has("pluginPort") == true && p.backup.opt("pluginPort") != before.pluginPort ||
             p.backup?.has("pluginToken") == true && p.backup.opt("pluginToken") != before.pluginToken) {
