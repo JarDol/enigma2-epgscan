@@ -875,9 +875,12 @@ class SettingsActivity : Activity() {
         }
         if (address.isEmpty()) { toast(getString(R.string.sleep_philips_no_network)); return }
         val generation = androidRemoteGeneration
+        val plugin = PluginApi(p)
         philipsBusy = true
         Thread {
-            val client = try { AndroidTvRemoteTest() } catch (e: Exception) {
+            val client = try {
+                AndroidTvRemoteTest(host = address, relay = { port -> plugin.androidRemoteRelay(port) })
+            } catch (e: Exception) {
                 AppLog.i("Android TV Remote certificate error: ${e.javaClass.simpleName}")
                 ui.post {
                     if (generation == androidRemoteGeneration && !isFinishing && !isDestroyed) {

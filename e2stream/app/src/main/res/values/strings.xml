@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sleep_remote_title">Test uśpienia Android TV Remote</string>
-    <string name="sleep_remote_explain">Test korzysta z usługi Android TV Remote. Sparuj aplikację, a następnie uruchom test. Po zamknięciu ustawień wymagane będzie ponowne parowanie.</string>
+    <string name="sleep_remote_explain">Test korzysta z usługi Android TV Remote przez przekaźnik EPG Scan beta na dekoderze. Włącz serwer dla E2Stream i sparuj aplikację. Po zamknięciu ustawień wymagane będzie ponowne parowanie.</string>
     <string name="sleep_remote_failed">Nie udało się połączyć z Android TV Remote lub wykonać polecenia.</string>
     <string name="sleep_remote_pin_hint">Wpisz sześć znaków kodu z ekranu urządzenia.</string>
     <string name="share_settings_action">Pobierz logi i kopię ustawień przez telefon</string>

@@ -43,6 +43,58 @@ for module in (clients, mdns, channelparams, store):
 	sys.modules[module.__name__] = module
 
 
+class RemoteRelayApiTests(unittest.TestCase):
+	def setUp(self):
+		resource = types.ModuleType("twisted.web.resource")
+		resource.Resource = object
+		web = types.ModuleType("twisted.web")
+		web.resource = resource
+		self.modules = patch.dict(sys.modules, {"twisted.web": web, "twisted.web.resource": resource})
+		self.modules.start()
+		self.addCleanup(self.modules.stop)
+		self.api = clients._resource()
+
+	def request(self, method=b"POST", token=""):
+		class Request:
+			path = b"/api/remote-relay"
+			args = {b"port": [b"6467"]}
+			def __init__(self):
+				self.method = method
+				self.code = 200
+			def getHeader(self, name):
+				return token
+			def getClientIP(self):
+				return "192.168.1.20"
+			def setResponseCode(self, code):
+				self.code = code
+			def setHeader(self, _name, _value):
+				pass
+		return Request()
+
+	def test_relay_requires_api_token_and_beta(self):
+		with patch.object(clients, "VERSION", "2.19.5-beta.1"), \
+			patch.object(common.cfg.cli_token, "value", "required"):
+			request = self.request()
+			self.api.render(request)
+			self.assertEqual(request.code, 401)
+		with patch.object(clients, "VERSION", "2.19.5"), \
+			patch.object(common.cfg.cli_token, "value", ""):
+			request = self.request()
+			self.api.render(request)
+			self.assertEqual(request.code, 404)
+
+	def test_relay_uses_request_source_not_user_supplied_destination(self):
+		from clients_mdns_test_plugin import remoterelay
+		with patch.object(clients, "VERSION", "2.19.5-beta.1"), \
+			patch.object(common.cfg.cli_token, "value", "required"), \
+			patch.object(remoterelay, "start", return_value={"port": 1234, "token": "test"}) as start:
+			request = self.request(token="required")
+			request.args[b"host"] = [b"192.168.1.100"]
+			body = json.loads(self.api.render(request))
+			self.assertEqual(body["port"], 1234)
+			start.assert_called_once_with("192.168.1.20", 6467, common.log)
+
+
 class ClientMigrationTests(unittest.TestCase):
 	def setUp(self):
 		self.directory = tempfile.TemporaryDirectory()

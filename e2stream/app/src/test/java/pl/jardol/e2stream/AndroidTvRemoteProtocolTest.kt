@@ -66,6 +66,37 @@ class AndroidTvRemoteProtocolTest {
     @Test fun pairsAndSendsPowerWhenDeviceReportsOn() = runSession(on = true, blocked = false)
     @Test fun doesNotSendPowerWhenDeviceReportsOff() = runSession(on = false, blocked = false)
     @Test fun recordingGuardPreventsPower() = runSession(on = true, blocked = true)
+    @Test fun pairsAndSendsPowerThroughRelay() = runSession(on = true, blocked = false, withRelay = true)
+
+    @Test fun relayAuthenticatesBeforeStartingTls() {
+        val relayServer = java.net.ServerSocket(0)
+        relayServer.soTimeout = 5000
+        val executor = Executors.newSingleThreadExecutor()
+        val token = "a".repeat(64)
+        val client = AndroidTvRemoteTest("192.168.1.2", relay = {
+            assertEquals(6467, it)
+            AndroidRemoteRelay("127.0.0.1", relayServer.localPort, token)
+        })
+        try {
+            val request = executor.submit { client.requestPin() }
+            relayServer.accept().use { socket ->
+                socket.soTimeout = 5000
+                val input = socket.getInputStream()
+                val header = ByteArray(65)
+                java.io.DataInputStream(input).readFully(header)
+                assertEquals("$token\n", header.toString(Charsets.US_ASCII))
+                assertEquals(0x16, input.read())
+            }
+            try {
+                request.get(5, TimeUnit.SECONDS)
+                fail("Closed relay must not complete pairing")
+            } catch (_: java.util.concurrent.ExecutionException) { }
+        } finally {
+            client.cancel()
+            relayServer.close()
+            executor.shutdownNow()
+        }
+    }
 
     @Test fun cancellationClosesSocketDuringTlsHandshake() {
         val server = java.net.ServerSocket(0)
@@ -89,9 +120,33 @@ class AndroidTvRemoteProtocolTest {
         }
     }
 
-    private fun runSession(on: Boolean, blocked: Boolean) {
+    private fun runSession(on: Boolean, blocked: Boolean, withRelay: Boolean = false) {
         val (pairServer, remoteServer) = servers()
         val executor = Executors.newSingleThreadExecutor()
+        val relayExecutor = Executors.newCachedThreadPool()
+        val relayServer = if (withRelay) java.net.ServerSocket(0).apply { soTimeout = 10000 } else null
+        val targets = ArrayBlockingQueue<Int>(2)
+        val token = "b".repeat(64)
+        val relayRun = relayServer?.let { listener ->
+            relayExecutor.submit {
+                repeat(2) {
+                    val target = targets.poll(5, TimeUnit.SECONDS) ?: error("No relay target")
+                    val incoming = listener.accept()
+                    val header = ByteArray(65)
+                    java.io.DataInputStream(incoming.getInputStream()).readFully(header)
+                    assertEquals("$token\n", header.toString(Charsets.US_ASCII))
+                    val outgoing = java.net.Socket("127.0.0.1", target)
+                    relayExecutor.submit {
+                        try { incoming.getInputStream().copyTo(outgoing.getOutputStream()) }
+                        finally { outgoing.close(); incoming.close() }
+                    }
+                    relayExecutor.submit {
+                        try { outgoing.getInputStream().copyTo(incoming.getOutputStream()) }
+                        finally { incoming.close(); outgoing.close() }
+                    }
+                }
+            }
+        }
         val code = ArrayBlockingQueue<String>(1)
         val run = executor.submit {
             (pairServer.accept() as SSLSocket).use { socket ->
@@ -129,7 +184,13 @@ class AndroidTvRemoteProtocolTest {
             }
         }
         try {
-            val client = AndroidTvRemoteTest("127.0.0.1", pairServer.localPort, remoteServer.localPort)
+            val connector: ((Int) -> AndroidRemoteRelay)? = relayServer?.let { listener ->
+                { port ->
+                    targets.put(port)
+                    AndroidRemoteRelay("127.0.0.1", listener.localPort, token)
+                }
+            }
+            val client = AndroidTvRemoteTest("127.0.0.1", pairServer.localPort, remoteServer.localPort, connector)
             client.requestPin()
             client.confirmPin(code.poll(5, TimeUnit.SECONDS) ?: error("No pairing code"))
             var checked = false
@@ -144,13 +205,16 @@ class AndroidTvRemoteProtocolTest {
             }
             assertEquals(on, checked)
             run.get(10, TimeUnit.SECONDS)
+            relayRun?.get(10, TimeUnit.SECONDS)
         } catch (e: Exception) {
             try { run.get(3, TimeUnit.SECONDS) } catch (server: Exception) { e.addSuppressed(server) }
             throw e
         } finally {
             pairServer.close()
             remoteServer.close()
+            relayServer?.close()
             executor.shutdownNow()
+            relayExecutor.shutdownNow()
         }
     }
 }

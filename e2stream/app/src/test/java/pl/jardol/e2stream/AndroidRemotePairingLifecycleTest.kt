@@ -134,7 +134,7 @@ class AndroidRemotePairingLifecycleTest {
         PinLock.watch(application)
         val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
-        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest(), texts)
+        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts)
         try {
             val activity = controller.get()
             SettingsActivity::class.java.getDeclaredField("androidRemoteSession")
@@ -154,7 +154,7 @@ class AndroidRemotePairingLifecycleTest {
 
     @Test fun expiryClearsSessionAndNotifiesOnlyOnce() {
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
-        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest(), texts)
+        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts)
         val results = mutableListOf<Boolean>()
         try {
             session.attach { results += it }

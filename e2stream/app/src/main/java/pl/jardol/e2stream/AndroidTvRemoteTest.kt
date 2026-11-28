@@ -9,6 +9,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Principal
@@ -31,13 +32,16 @@ import org.spongycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.spongycastle.jce.provider.BouncyCastleProvider
 import org.spongycastle.operator.jcajce.JcaContentSignerBuilder
 
+internal data class AndroidRemoteRelay(val host: String, val port: Int, val token: String)
+
 /**
  * Experimental Android TV Remote v2 client. Credentials live only for this test session.
  */
 internal class AndroidTvRemoteTest(
-    private val host: String = "127.0.0.1",
+    private val host: String,
     private val pairPort: Int = 6467,
     private val remotePort: Int = 6466,
+    private val relay: ((Int) -> AndroidRemoteRelay)? = null,
 ) : PhilipsPairingServer.PairingTarget {
     override val pinPattern = Regex("[0-9a-fA-F]{6}")
     private val provider = BouncyCastleProvider()
@@ -54,7 +58,7 @@ internal class AndroidTvRemoteTest(
         JcaX509CertificateConverter().setProvider(provider).getCertificate(builder.build(signer))
     }
     private val pairingLock = Any()
-    @Volatile private var pairingSocket: SSLSocket? = null
+    @Volatile private var pairingSocket: Socket? = null
     private var pairingCancelled = false
     @Volatile private var peerCertificate: X509Certificate? = null
     @Volatile private var paired = false
@@ -82,21 +86,34 @@ internal class AndroidTvRemoteTest(
             }
         }
         val ctx = SSLContext.getInstance("TLS").apply { init(arrayOf(keys), arrayOf(trust), SecureRandom()) }
-        val socket = ctx.socketFactory.createSocket() as SSLSocket
+        val raw = Socket()
+        var stage = "TCP connect"
         try {
+            if (pairing) synchronized(pairingLock) {
+                if (pairingCancelled) throw IOException("Pairing cancelled")
+                pairingSocket = raw
+            }
+            val endpoint = relay?.invoke(port)
+            raw.connect(InetSocketAddress(endpoint?.host ?: host, endpoint?.port ?: port), 5000)
+            if (endpoint != null) {
+                raw.getOutputStream().write((endpoint.token + "\n").toByteArray(Charsets.US_ASCII))
+                raw.getOutputStream().flush()
+            }
+            val socket = ctx.socketFactory.createSocket(raw, host, port, true) as SSLSocket
             if (pairing) synchronized(pairingLock) {
                 if (pairingCancelled) throw IOException("Pairing cancelled")
                 pairingSocket = socket
             }
-            socket.connect(InetSocketAddress(host, port), 5000)
             socket.soTimeout = 10000
+            stage = "TLS handshake"
             socket.startHandshake()
             return socket
         } catch (e: Exception) {
             if (pairing) synchronized(pairingLock) {
-                if (pairingSocket === socket) pairingSocket = null
+                pairingSocket = null
             }
-            socket.close()
+            try { raw.close() } catch (closeError: IOException) { e.addSuppressed(closeError) }
+            if (!pairing) logFailure(stage, e)
             throw e
         }
     }
@@ -125,7 +142,7 @@ internal class AndroidTvRemoteTest(
 
     override fun confirmPin(pin: String) {
         require(pin.matches(pinPattern)) { "Invalid pairing code" }
-        val socket = pairingSocket ?: throw IOException("Pairing not started")
+        val socket = pairingSocket as? SSLSocket ?: throw IOException("Pairing not started")
         val peer = peerCertificate ?: throw IOException("Missing TV certificate")
         val secret = pairingSecret(certificate, peer, pin)
         sendPair(socket.outputStream, 40, Wire.message { bytes(1, secret) })
@@ -137,43 +154,69 @@ internal class AndroidTvRemoteTest(
     fun standby(beforeSend: () -> Unit): Boolean {
         if (!paired) throw IOException("Not paired")
         val peer = peerCertificate ?: throw IOException("Missing TV certificate")
-        connect(remotePort, peer).use { socket ->
-            val input = socket.inputStream
-            val output = socket.outputStream
-            var features = 35
-            repeat(30) {
-                val message = Wire.parse(Wire.read(input))
-                when {
-                    1 in message -> {
-                        val config = Wire.parse(message.getValue(1))
-                        features = (config.int(1) ?: 0) and features
-                        if (features and 2 == 0) throw IOException("Remote key commands unavailable")
-                        val info = Wire.message {
-                            number(3, 1); string(4, "1"); string(5, "atvremote"); string(6, "1.0.0")
+        var stage = "connect"
+        try {
+            connect(remotePort, peer).use { socket ->
+                val input = socket.inputStream
+                val output = socket.outputStream
+                var features = 35
+                repeat(30) {
+                    stage = "read remote message"
+                    val message = Wire.parse(Wire.read(input))
+                    when {
+                        1 in message -> {
+                            val config = Wire.parse(message.getValue(1))
+                            features = (config.int(1) ?: 0) and features
+                            if (features and 2 == 0) throw IOException("Remote key commands unavailable")
+                            val info = Wire.message {
+                                number(3, 1); string(4, "1"); string(5, "atvremote"); string(6, "1.0.0")
+                            }
+                            stage = "send configuration"
+                            Wire.write(output, Wire.message {
+                                bytes(1, Wire.message { number(1, features); bytes(2, info) })
+                            })
                         }
-                        Wire.write(output, Wire.message {
-                            bytes(1, Wire.message { number(1, features); bytes(2, info) })
-                        })
-                    }
-                    2 in message -> Wire.write(output, Wire.message {
-                        bytes(2, Wire.message { number(1, features) })
-                    })
-                    8 in message -> {
-                        val ping = Wire.parse(message.getValue(8)).int(1) ?: 0
-                        Wire.write(output, Wire.message { bytes(9, Wire.message { number(1, ping) }) })
-                    }
-                    3 in message -> throw IOException("Android TV Remote reported an error")
-                    40 in message -> {
-                        val on = Wire.parse(message.getValue(40)).int(1) == 1
-                        if (!on) return false
-                        beforeSend()
-                        Wire.write(output, Wire.message { bytes(10, Wire.message { number(1, 26); number(2, 3) }) })
-                        return true
+                        2 in message -> {
+                            stage = "send active features"
+                            Wire.write(output, Wire.message { bytes(2, Wire.message { number(1, features) }) })
+                        }
+                        8 in message -> {
+                            val ping = Wire.parse(message.getValue(8)).int(1) ?: 0
+                            stage = "send ping response"
+                            Wire.write(output, Wire.message { bytes(9, Wire.message { number(1, ping) }) })
+                        }
+                        3 in message -> throw IOException("Android TV Remote reported an error")
+                        40 in message -> {
+                            val on = Wire.parse(message.getValue(40)).int(1) == 1
+                            if (!on) {
+                                stage = "close connection (already off)"
+                                return false
+                            }
+                            beforeSend()
+                            stage = "send POWER"
+                            Wire.write(output, Wire.message { bytes(10, Wire.message { number(1, 26); number(2, 3) }) })
+                            stage = "close connection after POWER"
+                            return true
+                        }
                     }
                 }
+                throw IOException("Android TV Remote did not report power state")
             }
-            throw IOException("Android TV Remote did not report power state")
+        } catch (e: IOException) {
+            logFailure(stage, e)
+            throw e
         }
+    }
+
+    private fun logFailure(stage: String, e: Exception) {
+        fun details(error: Throwable): String {
+            val message = error.message?.replace('\n', ' ')?.replace('\r', ' ')?.take(160)
+            val where = error.stackTrace.firstOrNull()?.let { " at ${it.className}.${it.methodName}:${it.lineNumber}" } ?: ""
+            return "${error.javaClass.simpleName}${if (message.isNullOrBlank()) "" else ": $message"}$where"
+        }
+        val cause = e.cause?.let { "; cause: ${details(it)}" } ?: ""
+        val suppressed = e.suppressed.firstOrNull()?.let { "; close: ${details(it)}" } ?: ""
+        AppLog.i("Android TV Remote $stage failed: ${details(e)}$cause$suppressed")
     }
 
     override fun close() {

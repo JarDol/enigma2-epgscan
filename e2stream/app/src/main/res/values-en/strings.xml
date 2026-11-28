@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sleep_remote_title">Android TV Remote sleep test</string>
-    <string name="sleep_remote_explain">This test uses Android TV Remote Service. Pair the app and then start the test. Pairing is required again after closing settings.</string>
+    <string name="sleep_remote_explain">This test uses Android TV Remote Service through the EPG Scan beta relay on the receiver. Enable the E2Stream server and pair the app. Pairing is required again after closing settings.</string>
     <string name="sleep_remote_failed">Could not connect to Android TV Remote or send the command.</string>
     <string name="sleep_remote_pin_hint">Enter the six-character code shown on the device.</string>
     <string name="share_settings_action">Download logs and settings to phone</string>
