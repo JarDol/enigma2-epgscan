@@ -33,17 +33,17 @@ class AndroidRemotePairingLifecycleTest {
     @Test fun systemPairingReturnsWithoutAskingForSettingsPin() =
         runPairing(finishForBackground = true)
 
-    @Test fun detectedUserDepartureStillRequiresSettingsPin() =
+    @Test fun systemPairingWithUserLeaveHintReturnsWithoutSettingsPin() =
         runPairing(finishForBackground = true, userLeaves = true)
 
     @Test fun screenOffDuringPairingStillRequiresSettingsPin() =
-        runPairing(finishForBackground = true, screenOff = true)
+        runPairing(finishForBackground = true, userLeaves = true, screenOff = true)
 
     @Test fun pairingExceptionExpiresAtSettingsPinTimeout() =
-        runPairing(finishForBackground = true, expireUnlock = true)
+        runPairing(finishForBackground = true, userLeaves = true, expireUnlock = true)
 
     @Test fun pairingExceptionExpiresWithPairingSession() =
-        runPairing(finishForBackground = true, expireSession = true)
+        runPairing(finishForBackground = true, userLeaves = true, expireSession = true)
 
     private fun runPairing(finishForBackground: Boolean, userLeaves: Boolean = false,
                            screenOff: Boolean = false, expireUnlock: Boolean = false,
@@ -141,7 +141,7 @@ class AndroidRemotePairingLifecycleTest {
                 if (expireSession) shadowOf(Looper.getMainLooper()).idleFor(180, TimeUnit.SECONDS)
                 controller.restart().start().resume().visible()
                 assertSame(before, controller.get())
-                if (userLeaves || screenOff || expireUnlock || expireSession) {
+                if (screenOff || expireUnlock || expireSession) {
                     assertFalse(PinLock.isUnlocked(prefs))
                     val dialog = TvDialog.top() ?: error("Settings PIN prompt missing")
                     for (key in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
@@ -184,6 +184,8 @@ class AndroidRemotePairingLifecycleTest {
             SettingsActivity::class.java.getDeclaredMethod("showAndroidRemotePairing", AndroidRemotePairingSession::class.java)
                 .apply { isAccessible = true }.invoke(activity, session)
             session.start()
+            SettingsActivity::class.java.getDeclaredMethod("onUserLeaveHint")
+                .apply { isAccessible = true }.invoke(activity)
             controller.pause().stop()
             assertTrue(activity.isFinishing)
             controller.destroy()

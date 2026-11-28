@@ -681,8 +681,10 @@ class SettingsActivity : Activity() {
     }
 
     override fun onUserLeaveHint() {
-        userLeaving = true
-        pairingUnlockCandidate = null
+        if (androidRemoteSession?.withinPairingWindow != true) {
+            userLeaving = true
+            pairingUnlockCandidate = null
+        }
         super.onUserLeaveHint()
     }
 
