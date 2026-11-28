@@ -29,6 +29,7 @@
     <string name="player_vlc_failure_title">VLC playback problem</string>
     <string name="player_vlc_failure_message">The receiver is responding, but VLC cannot resume playback. Retry or check the settings.</string>
     <string name="player_resuming">Resuming stream (%1$s)</string>
+    <string name="player_messages_during_settings">Messages while settings were open:</string>
     <string name="player_connecting">Connecting to %1$s…</string>
     <string name="player_no_network">No Wi-Fi / Ethernet connection on this device</string>
     <string name="player_load_failed">Could not load data from receiver: %1$s\nHold OK → menu → Settings</string>

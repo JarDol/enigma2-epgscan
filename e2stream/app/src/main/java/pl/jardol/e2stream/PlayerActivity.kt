@@ -415,6 +415,16 @@ class PlayerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (recreateForLanguage()) return
+        val heldSession = pairingPlaybackSession
+        if (heldSession != null) {
+            if (pairingPlaybackCanContinue(heldSession)) {
+                clearPairingPlaybackHold()
+                AppState.foreground = true
+                AppLog.i("parowanie: powrót bez restartu strumienia")
+                return
+            }
+            stopPairingPlaybackHold()
+        }
         registerReceiver(tsStorageReceiver, IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
             addDataScheme("file")
         })
@@ -697,8 +707,55 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private var pairingPlaybackSession: AndroidRemotePairingSession? = null
+    private val pairingScreenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) stopPairingPlaybackHold()
+        }
+    }
+    private val pairingPlaybackWatch = object : Runnable {
+        override fun run() {
+            val session = pairingPlaybackSession ?: return
+            if (!pairingPlaybackCanContinue(session)) stopPairingPlaybackHold()
+            else ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun pairingPlaybackCanContinue(session: AndroidRemotePairingSession): Boolean =
+        AndroidRemotePairingSession.pending() === session && session.withinPairingWindow &&
+            (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+
+    private fun clearPairingPlaybackHold() {
+        if (pairingPlaybackSession == null) return
+        pairingPlaybackSession = null
+        ui.removeCallbacks(pairingPlaybackWatch)
+        unregisterReceiver(pairingScreenReceiver)
+    }
+
+    private fun stopPairingPlaybackHold() {
+        if (pairingPlaybackSession == null) return
+        clearPairingPlaybackHold()
+        AppLog.i("parowanie: kończę zachowanie strumienia w tle")
+        stopForBackground()
+    }
+
     override fun onStop() {
         super.onStop()
+        val session = AndroidRemotePairingSession.pending()
+        // The system PIN screen stops both activities; keep playback only for the bounded pairing session.
+        if (settingsOpen && session != null && pairingPlaybackCanContinue(session)) {
+            pairingPlaybackSession = session
+            registerReceiver(pairingScreenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            AppLog.i("parowanie: zachowuję strumień i bufor w tle")
+            AppState.foreground = false
+            AppState.recording = activeRecs() > 0
+            ui.post(pairingPlaybackWatch)
+            return
+        }
+        stopForBackground()
+    }
+
+    private fun stopForBackground() {
         recordingShareSession?.stop()
         recordingShareSession = null
         if (tsStorageReceiverRegistered) {
@@ -746,6 +803,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopPairingPlaybackHold()
         super.onDestroy()
         if (Tools.beforeManualUpdate === stopForUpdate) Tools.beforeManualUpdate = null
         ui.removeCallbacksAndMessages(null)
@@ -1526,7 +1584,14 @@ class PlayerActivity : Activity() {
 
     private fun connectionDialogShown() = connectionDialog?.isShowing == true
 
+    private var deferredConnectionDialog: Boolean? = null
+
     private fun showConnectionDialog(startup: Boolean) {
+        if (settingsOpen) {
+            deferredConnectionDialog = startup
+            return
+        }
+        deferredConnectionDialog = null
         if (connectionDialogShown()) {
             TvDialog.setMessage(connectionDialog, getString(R.string.player_cannot_connect, prefs.host))
             return
@@ -1553,6 +1618,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun dismissConnectionDialog() {
+        deferredConnectionDialog = null
         connectionDialog?.let { if (it.isShowing) it.dismiss() }
         connectionDialog = null
     }
@@ -5968,17 +6034,37 @@ class PlayerActivity : Activity() {
 
     private fun showMessage(t: String) = showMessage(t, force = false)
 
+    private val deferredPlayerMessages = LinkedHashMap<String, Boolean>()
+
     private fun showMessage(t: String, force: Boolean) {
-        ui.removeCallbacks(hideMessage)
         if (!force && !prefs.messageBar) {
-            message.visibility = View.GONE
+            if (!settingsOpen) {
+                ui.removeCallbacks(hideMessage)
+                message.visibility = View.GONE
+            }
             return
         }
+        if (settingsOpen) {
+            deferredPlayerMessages[t] = force || deferredPlayerMessages[t] == true
+            return
+        }
+        ui.removeCallbacks(hideMessage)
         message.maxWidth = (resources.displayMetrics.widthPixels * 0.7f).toInt()
         message.text = prettyMessage(t)
         message.visibility = View.VISIBLE
         messageOverDialog(message.text)
         ui.postDelayed(hideMessage, prefs.messageBarSec * 1000L)
+    }
+
+    private fun flushDeferredPlayerNotifications() {
+        if (settingsOpen || isFinishing || isDestroyed) return
+        val pending = deferredPlayerMessages.toMap()
+        deferredPlayerMessages.clear()
+        if (pending.isNotEmpty()) {
+            val text = getString(R.string.player_messages_during_settings) + "\n" + pending.keys.joinToString("\n")
+            showMessage(text, force = pending.values.any { it })
+        }
+        deferredConnectionDialog?.let { showConnectionDialog(it) }
     }
 
     /**
@@ -6443,6 +6529,7 @@ class PlayerActivity : Activity() {
             AppLog.i("wybudzanie: PlayerActivity onResume interactive=${power.isInteractive} key=${intent.getStringExtra(EXTRA_WAKE_TIMER_KEY)}")
         }
         if (recreateForLanguage()) return
+        ui.post { flushDeferredPlayerNotifications() }
         // pierwsza konfiguracja: wybrano dekoder w ustawieniach, a decyzja o kopii ustawień jeszcze nie zapadła —
         // pytanie od razu, niezależnie od tego, czy po powrocie z ustawień był pełny start (onStart)
         if (!safeMode && prefs.host.isNotBlank() && SyncManager.needsBackupDecision && !backupCheckRunning && !backupDialogOpen) {

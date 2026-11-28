@@ -29,6 +29,7 @@
     <string name="player_vlc_failure_title">Problem z odtwarzaniem VLC</string>
     <string name="player_vlc_failure_message">Dekoder odpowiada, ale VLC nie może wznowić odtwarzania. Możesz ponowić próbę lub sprawdzić ustawienia.</string>
     <string name="player_resuming">Wznawiam strumień (%1$s)</string>
+    <string name="player_messages_during_settings">Komunikaty podczas ustawień:</string>
     <string name="player_connecting">Łączenie z %1$s…</string>
     <string name="player_no_network">Brak połączenia Wi-Fi / Ethernet na urządzeniu</string>
     <string name="player_load_failed">Błąd pobierania danych z dekodera: %1$s\nPrzytrzymaj OK → menu → Ustawienia</string>
