@@ -677,7 +677,7 @@ are in brackets. Every option has a description below the settings list.
 | Plugin information | description bundled with the installed version, available offline |
 | Server for E2Stream | (yes); receiver API, port (8770), optional token |
 
-In beta, the server also provides a short-lived relay for the Android TV Remote test. It connects only the
+The server also provides a short-lived relay for Android TV Remote. It connects only the
 requesting device to its own port 6466 or 6467; TLS remains end-to-end between the app and Android TV.
 The request uses the existing API token if configured; the API uses HTTP. The relay uses a temporary TCP port
 that must be reachable from Android TV. Use it only on a trusted local network.

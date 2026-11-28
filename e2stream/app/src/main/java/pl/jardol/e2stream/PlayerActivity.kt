@@ -2115,6 +2115,7 @@ class PlayerActivity : Activity() {
         override fun run() {
             ui.postDelayed(this, 1000)
             AppState.recording = activeRecs() > 0
+            if (networkSleepRunning) return
             val limit = sleepLimitMs()
             val now = SystemClock.elapsedRealtime()
             val activeRecordings = activeRecordings()
@@ -2159,10 +2160,73 @@ class PlayerActivity : Activity() {
     private fun sleepTimerMessage(seconds: Int) = getString(
         if (prefs.sleepDeviceOnIdle) R.string.sleep_timer_device_message else R.string.sleep_timer_message, seconds)
 
+    private var networkSleepRunning = false
+    private class SleepRecordingException : Exception()
+
     private fun sleepShutdown(forceDeviceSleep: Boolean = false) {
+        if (networkSleepRunning) return
         timedShutdown.cancel()
         ui.removeCallbacks(timedShutdownTick)
         if (!forceDeviceSleep) AppLog.i("wyłączenie po bezczynności (${prefs.sleepHours} h) — zamykam aplikację")
+        if ((forceDeviceSleep || prefs.sleepDeviceOnIdle) && prefs.sleepMethod != "admin") {
+            if (activeRecs() > 0 || activeRecordingDirs.isNotEmpty()) {
+                AppLog.i("uśpienie pominięte: trwa nagrywanie")
+                sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
+                return
+            }
+            val method = prefs.sleepMethod
+            networkSleepRunning = true
+            Thread {
+                var failure: Exception? = null
+                var alreadyOff = false
+                try {
+                    fun checkRecording() {
+                        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) throw SleepRecordingException()
+                    }
+                    val store = SleepCredentials(applicationContext)
+                    when (method) {
+                        "remote" -> {
+                            val credentials = store.android() ?: throw java.io.IOException("Android TV Remote not paired")
+                            val address = PhilipsSleepTest.deviceAddress().ifEmpty { throw java.io.IOException("No local address") }
+                            val plugin = PluginApi(prefs)
+                            alreadyOff = !AndroidTvRemoteTest(address, relay = { port -> plugin.androidRemoteRelay(port) },
+                                credentials = credentials).standby { checkRecording() }
+                        }
+                        "philips" -> {
+                            val credentials = store.philips() ?: throw java.io.IOException("Philips not paired")
+                            PhilipsSleepTest.restore("127.0.0.1", credentials).standby { checkRecording() }
+                        }
+                        else -> throw IllegalStateException("Unknown sleep method")
+                    }
+                } catch (e: java.io.IOException) { failure = e
+                } catch (e: java.security.GeneralSecurityException) { failure = e
+                } catch (e: org.json.JSONException) { failure = e
+                } catch (e: IllegalArgumentException) { failure = e
+                } catch (e: IllegalStateException) { failure = e
+                } catch (e: java.security.ProviderException) { failure = e
+                } catch (e: SleepRecordingException) { failure = e
+                } catch (e: SecurityException) { failure = e }
+                ui.post {
+                    networkSleepRunning = false
+                    if (!isFinishing && !isDestroyed) {
+                        if (failure == null && (activeRecs() > 0 || activeRecordingDirs.isNotEmpty())) {
+                            AppLog.i("zamknięcie po uśpieniu pominięte: rozpoczęto nagrywanie")
+                            sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
+                        } else if (failure == null) {
+                            AppLog.i(if (alreadyOff) "uśpienie $method: urządzenie było już wyłączone"
+                                else "uśpienie $method: polecenie wysłane")
+                            finishAndRemoveTask()
+                        } else {
+                            AppLog.i("uśpienie $method nieudane: ${failure.javaClass.simpleName}")
+                            val message = if (failure is SleepRecordingException) R.string.sleep_test_recording else R.string.sleep_network_failed
+                            Toast.makeText(this, getString(message), Toast.LENGTH_LONG).show()
+                            sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
+                        }
+                    }
+                }
+            }.start()
+            return
+        }
         try {
             when (SleepDevice.attempt(this, forceDeviceSleep || prefs.sleepDeviceOnIdle, activeRecs() > 0 || activeRecordingDirs.isNotEmpty())) {
                 SleepDevice.Result.DISABLED -> Unit
@@ -2224,6 +2288,9 @@ class PlayerActivity : Activity() {
                 val minutes = TimedShutdown.intervals[selected - 1]
                 val admin = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
                 when {
+                    prefs.sleepMethod != "admin" && !SleepCredentials(this).has(prefs.sleepMethod) ->
+                        Toast.makeText(this, getString(R.string.sleep_pair_first), Toast.LENGTH_LONG).show()
+                    prefs.sleepMethod != "admin" -> scheduleTimedShutdown(minutes)
                     admin.isAdminActive(ComponentName(this, SleepTestAdminReceiver::class.java)) -> scheduleTimedShutdown(minutes)
                     activeRecs() > 0 || activeRecordingDirs.isNotEmpty() -> Toast.makeText(this, getString(R.string.sleep_test_recording), Toast.LENGTH_LONG).show()
                     !packageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN) ->

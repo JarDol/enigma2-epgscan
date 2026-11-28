@@ -22,6 +22,8 @@ class Prefs(ctx: Context) {
         if (sp.contains("backLongExit")) sp.edit().remove("backLongExit").apply()
         // usunięta opcja „liczba klatek dla dekodera” (eksperyment) — bez śladu w ustawieniach i kopii na dekoderze
         if (sp.contains("exoFps")) sp.edit().remove("exoFps").apply()
+        if (!sp.contains("sleepMethod")) sp.edit().putString("sleepMethod",
+            if (sp.getBoolean("sleepDeviceOnIdle", false)) "admin" else "remote").apply()
     }
 
     private fun s(k: String, d: String = "") = sp.getString(k, d) ?: d
@@ -681,6 +683,13 @@ class Prefs(ctx: Context) {
     var sleepDeviceOnIdle: Boolean
         get() = sp.getBoolean("sleepDeviceOnIdle", false)
         set(v) = putB("sleepDeviceOnIdle", v)
+
+    var sleepMethod: String
+        get() = s("sleepMethod", "remote")
+        set(v) {
+            require(v in listOf("remote", "philips", "admin"))
+            putS("sleepMethod", v)
+        }
 
     var updateChannel: String
         get() = s("updateChannel", "stable")

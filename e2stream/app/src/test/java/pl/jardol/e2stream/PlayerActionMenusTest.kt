@@ -64,6 +64,7 @@ class PlayerActionMenusTest {
             channelSync = false
             logFtp = false
             appLanguage = "pl"
+            sleepMethod = "admin"
         }
         SyncManager.init(context)
         controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
@@ -224,6 +225,52 @@ class PlayerActionMenusTest {
         pick(0)
         assertEquals(0L, timer.deadline)
         assertTrue(get<Long>("sleepAt") > android.os.SystemClock.elapsedRealtime())
+    }
+
+    @Test fun networkTimedShutdownRequiresPairing() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE).edit().clear().commit()
+        for (method in listOf("remote", "philips")) {
+            prefs.sleepMethod = method
+            call("chooseTimedShutdown")
+            pick(1)
+            assertEquals(0L, get<TimedShutdown>("timedShutdown").deadline)
+        }
+    }
+
+    @Test fun pairedNetworkMethodCanScheduleTimedShutdownWithoutAdmin() {
+        val saved = RuntimeEnvironment.getApplication().getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE)
+        saved.edit().putString("remote", "saved").commit()
+        try {
+            prefs.sleepMethod = "remote"
+            call("chooseTimedShutdown")
+            pick(1)
+            assertTrue(get<TimedShutdown>("timedShutdown").deadline > 0L)
+        } finally {
+            saved.edit().clear().commit()
+        }
+    }
+
+    @Test fun networkSleepDoesNotCloseWhileRecordingOrIfUnpaired() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE).edit().clear().commit()
+        prefs.sleepMethod = "remote"
+        prefs.sleepDeviceOnIdle = true
+        val saving = File(RuntimeEnvironment.getApplication().cacheDir, "sleep-recording")
+        val active = get<MutableSet<File>>("activeRecordingDirs")
+        active.add(saving)
+        try {
+            call("sleepShutdown", false)
+            assertFalse(activity.isFinishing)
+        } finally {
+            active.remove(saving)
+        }
+        call("sleepShutdown", false)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (get<Boolean>("networkSleepRunning") && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertFalse(get<Boolean>("networkSleepRunning"))
+        assertFalse(activity.isFinishing)
     }
 
     @Test fun idleShutdownLocksOnlyWhenEnabled() {

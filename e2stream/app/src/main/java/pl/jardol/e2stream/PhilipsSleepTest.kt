@@ -20,19 +20,29 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
+internal data class PhilipsCredentials(val deviceId: String, val pairingKey: String, val fingerprint: ByteArray)
+
 internal class PhilipsSleepTest(
     val host: String,
-    private val transport: Transport = LocalTransport(host)
+    private val transport: Transport = LocalTransport(host),
+    credentials: PhilipsCredentials? = null
 ) {
     internal data class Response(val status: Int, val body: String, val challenge: String? = null)
     internal interface Transport {
         fun post(path: String, body: JSONObject, authorization: String? = null): Response
+        fun fingerprint(): ByteArray? = null
     }
 
-    private val deviceId = UUID.randomUUID().toString().replace("-", "").take(16)
-    private var pairingKey: String? = null
+    private val deviceId = credentials?.deviceId ?: UUID.randomUUID().toString().replace("-", "").take(16)
+    private var pairingKey: String? = credentials?.pairingKey
     private var timestamp: Long? = null
-    private var paired = false
+    private var paired = credentials != null
+
+    fun credentials(): PhilipsCredentials {
+        if (!paired) throw IOException("Not paired")
+        return PhilipsCredentials(deviceId, pairingKey ?: throw IOException("Missing pairing key"),
+            transport.fingerprint() ?: throw IOException("Missing TV certificate fingerprint"))
+    }
 
     private fun device() = JSONObject()
         .put("device_name", "E2Stream")
@@ -71,10 +81,10 @@ internal class PhilipsSleepTest(
         paired = true
     }
 
-    fun standby() {
+    fun standby(beforeSend: () -> Unit = {}) {
         if (!paired) throw IOException("Not paired")
         val response = authenticatedPost("/6/input/key", JSONObject().put("key", "Standby"),
-            pairingKey ?: throw IOException("Not paired"))
+            pairingKey ?: throw IOException("Not paired"), beforeSend)
         requireSuccess(response)
         if (response.body.isNotBlank()) {
             val result = JSONObject(response.body)
@@ -83,16 +93,21 @@ internal class PhilipsSleepTest(
         }
     }
 
-    private fun authenticatedPost(path: String, body: JSONObject, password: String): Response {
+    private fun authenticatedPost(path: String, body: JSONObject, password: String, beforeSend: () -> Unit = {}): Response {
+        beforeSend()
         val challenge = transport.post(path, body)
         if (challenge.status != HttpURLConnection.HTTP_UNAUTHORIZED) return challenge
         val authorization = digestAuthorization(challenge.challenge ?: throw IOException("Missing authentication challenge"),
             "POST", path, deviceId, password)
+        beforeSend()
         return transport.post(path, body, authorization)
     }
 
     companion object {
         private const val PAIRING_SECRET = "JCqdN5AcnAHgJYseUn7ER5k3qgtemfUvMRghQpTfTZq7Cvv8EPQPqfz6dDxPQPSu4gKFPWkJGw32zyASgJkHwCjU"
+
+        fun restore(host: String, credentials: PhilipsCredentials): PhilipsSleepTest =
+            PhilipsSleepTest(host, LocalTransport(host, credentials.fingerprint), credentials)
 
         private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         private fun md5(value: String) = hex(MessageDigest.getInstance("MD5").digest(value.toByteArray(StandardCharsets.UTF_8)))
@@ -143,8 +158,9 @@ internal class PhilipsSleepTest(
             .firstOrNull { isLocalAddress(it) } ?: ""
     }
 
-    private class LocalTransport(private val host: String) : Transport {
-        private var pinnedCertificate: ByteArray? = null
+    private class LocalTransport(private val host: String, fingerprint: ByteArray? = null) : Transport {
+        private var pinnedCertificate: ByteArray? = fingerprint?.copyOf()
+        override fun fingerprint(): ByteArray? = pinnedCertificate?.copyOf()
         private val socketFactory = SSLContext.getInstance("TLS").apply {
             init(null, arrayOf<X509TrustManager>(object : X509TrustManager {
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()

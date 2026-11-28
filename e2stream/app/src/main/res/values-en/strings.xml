@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sleep_remote_title">Android TV Remote sleep test</string>
-    <string name="sleep_remote_explain">This test uses Android TV Remote Service through the EPG Scan beta relay on the receiver. Enable the E2Stream server and pair the app. Pairing is required again after closing settings.</string>
+    <string name="sleep_remote_explain">Android TV Remote uses the EPG Scan relay on the receiver. Enable the E2Stream server and pair the app. The test puts the device to sleep after a countdown.</string>
     <string name="sleep_remote_failed">Could not connect to Android TV Remote or send the command.</string>
     <string name="sleep_remote_pin_hint">Enter the six-character code shown on the device.</string>
+    <string name="sleep_method_title">Device sleep method</string>
+    <string name="sleep_method_remote">Android TV Remote (via receiver)</string>
+    <string name="sleep_method_philips">Philips (JointSpace)</string>
+    <string name="sleep_method_admin">Device administrator</string>
+    <string name="sleep_pair_selected">Pair and test selected method</string>
+    <string name="sleep_pair_first">Pair the selected sleep method in settings first.</string>
+    <string name="sleep_network_failed">Could not put the device to sleep. Check the connection and pairing.</string>
+    <string name="sleep_network_idle_explain">After the inactivity timer, the app will try to put the device to sleep using the selected method. Android TV Remote requires the E2Stream server on the receiver. Pair the selected method first.</string>
     <string name="share_settings_action">Download logs and settings to phone</string>
     <string name="share_recording_action">Download recording to phone</string>
     <string name="share_title">Local network download</string>
@@ -218,10 +226,10 @@
     <string name="sleep_accessibility_not_connected">Enable the E2Stream service in accessibility settings</string>
     <string name="sleep_accessibility_explain">Enable “E2Stream — sleep test” in accessibility settings, then return here and start the test. After 10 seconds the app will ask the system to lock the screen. This does not guarantee TV standby. Android will show an accessibility permission warning; the service does not read screen content or record events. You can disable it in the same settings after the test.</string>
     <string name="sleep_accessibility_failed">The system rejected the screen lock attempt.</string>
-    <string name="sleep_philips_title">Philips network sleep test (beta)</string>
+    <string name="sleep_philips_title">Philips pairing and sleep test</string>
     <string name="sleep_philips_unpaired">Pairing required</string>
     <string name="sleep_philips_pair">Pair</string>
-    <string name="sleep_philips_explain">This test uses the local Philips network remote. Pairing requires a phone or computer on the same network. After pairing, start the test; BACK cancels the countdown. Pairing is remembered only until settings are closed. The test does not change timers or require accessibility permission.</string>
+    <string name="sleep_philips_explain">This method uses the local Philips network remote. Pairing requires a phone or computer on the same network. After pairing, start the test; BACK cancels the countdown.</string>
     <string name="sleep_philips_browser_instructions">On a phone or computer on the same network, open:\n\n%1$s\n\nOn the page select “Show PIN on TV”, then enter the PIN from the TV screen there. Do not close the PIN window on the TV. The address expires after 3 minutes. The page connection is not encrypted: use only a trusted network and do not share the address.</string>
     <string name="sleep_philips_show_pin">Show PIN on TV</string>
     <string name="sleep_philips_pin_hint">Enter the PIN shown on the TV. Do not close the PIN window on the TV.</string>

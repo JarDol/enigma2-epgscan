@@ -71,21 +71,24 @@ class RemoteRelayApiTests(unittest.TestCase):
 				pass
 		return Request()
 
-	def test_relay_requires_api_token_and_beta(self):
-		with patch.object(clients, "VERSION", "2.19.5-beta.1"), \
+	def test_relay_requires_api_token(self):
+		with patch.object(clients, "VERSION", "2.19.6"), \
 			patch.object(common.cfg.cli_token, "value", "required"):
 			request = self.request()
 			self.api.render(request)
 			self.assertEqual(request.code, 401)
-		with patch.object(clients, "VERSION", "2.19.5"), \
-			patch.object(common.cfg.cli_token, "value", ""):
-			request = self.request()
-			self.api.render(request)
-			self.assertEqual(request.code, 404)
+
+	def test_stable_info_advertises_relay(self):
+		request = self.request(method=b"GET")
+		request.path = b"/api/info"
+		with patch.object(clients, "VERSION", "2.19.6"), \
+			patch.object(clients, "stream_eit", return_value=False):
+			body = json.loads(self.api.render(request))
+		self.assertIn("android_remote_relay", body["features"])
 
 	def test_relay_uses_request_source_not_user_supplied_destination(self):
 		from clients_mdns_test_plugin import remoterelay
-		with patch.object(clients, "VERSION", "2.19.5-beta.1"), \
+		with patch.object(clients, "VERSION", "2.19.6"), \
 			patch.object(common.cfg.cli_token, "value", "required"), \
 			patch.object(remoterelay, "start", return_value={"port": 1234, "token": "test"}) as start:
 			request = self.request(token="required")

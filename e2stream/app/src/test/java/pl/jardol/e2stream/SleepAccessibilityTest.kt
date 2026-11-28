@@ -1,18 +1,14 @@
 package pl.jardol.e2stream
 
-import android.accessibilityservice.AccessibilityService
 import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
-import android.provider.Settings
-import android.widget.Button
 import android.widget.ListView
 import android.widget.TextView
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,25 +58,15 @@ class SleepAccessibilityTest {
 
     private fun waitSeconds(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(seconds, TimeUnit.SECONDS)
 
-    @Test fun menuOpensSettingsAndLockRunsAfterCountdown() {
-        assumeTrue(BuildConfig.BETA)
+    @Test fun accessibilitySleepIsNotOfferedInSettings() {
         SettingsActivity::class.java.getDeclaredMethod("openSection", String::class.java)
             .apply { isAccessible = true }.invoke(activity, "Ogólne")
         val list = activity.findViewById<ListView>(R.id.settingsList)
-        val index = (0 until list.count).first {
+        assertFalse((0 until list.count).any {
             list.adapter.getView(it, null, list).findViewById<TextView>(R.id.label)?.text ==
                 activity.getString(R.string.sleep_accessibility_title)
-        }
-        list.performItemClick(list.adapter.getView(index, null, list), index, index.toLong())
-        TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_0").performClick()
-        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
-        connect()
-        call("showSleepAccessibilityTest")
-        TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_1").performClick()
-        waitSeconds(9)
-        assertTrue(shadowService.globalActionsPerformed.isEmpty())
-        waitSeconds(1)
-        assertEquals(listOf(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN), shadowService.globalActionsPerformed)
+        })
+        assertFalse(activity.resources.getBoolean(R.bool.sleep_accessibility_test_enabled))
     }
 
     @Test fun cancelledDisconnectedOrRecordingNeverLocks() {

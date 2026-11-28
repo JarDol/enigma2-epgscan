@@ -60,8 +60,9 @@ class AndroidRemotePairingLifecycleTest {
                 exchange(40, 41)
             }
         }
+        val saved = ArrayBlockingQueue<AndroidRemoteCredentials>(1)
         val session = AndroidRemotePairingSession("127.0.0.1",
-            AndroidTvRemoteTest("127.0.0.1", pairServer.localPort, remoteServer.localPort), texts)
+            AndroidTvRemoteTest("127.0.0.1", pairServer.localPort, remoteServer.localPort), texts) { saved.put(it) }
         val field = SettingsActivity::class.java.getDeclaredField("androidRemoteSession").apply { isAccessible = true }
         val clientField = SettingsActivity::class.java.getDeclaredField("androidRemoteTest").apply { isAccessible = true }
         val show = SettingsActivity::class.java.getDeclaredMethod("showAndroidRemotePairing",
@@ -101,6 +102,7 @@ class AndroidRemotePairingLifecycleTest {
                 assertTrue(TvDialog.top()!!.isShowing)
             }
             assertTrue(post("/pin", "pin=$code").contains("Paired"))
+            assertTrue(saved.poll(5, TimeUnit.SECONDS)!!.privateKey.isNotEmpty())
             server.get(5, TimeUnit.SECONDS)
             if (finishForBackground) {
                 PinLock.unlock(prefs)

@@ -67,6 +67,7 @@ class AndroidTvRemoteProtocolTest {
     @Test fun doesNotSendPowerWhenDeviceReportsOff() = runSession(on = false, blocked = false)
     @Test fun recordingGuardPreventsPower() = runSession(on = true, blocked = true)
     @Test fun pairsAndSendsPowerThroughRelay() = runSession(on = true, blocked = false, withRelay = true)
+    @Test fun restoredPairingSendsPowerThroughRelay() = runSession(on = true, blocked = false, withRelay = true, restore = true)
 
     @Test fun relayAuthenticatesBeforeStartingTls() {
         val relayServer = java.net.ServerSocket(0)
@@ -120,7 +121,7 @@ class AndroidTvRemoteProtocolTest {
         }
     }
 
-    private fun runSession(on: Boolean, blocked: Boolean, withRelay: Boolean = false) {
+    private fun runSession(on: Boolean, blocked: Boolean, withRelay: Boolean = false, restore: Boolean = false) {
         val (pairServer, remoteServer) = servers()
         val executor = Executors.newSingleThreadExecutor()
         val relayExecutor = Executors.newCachedThreadPool()
@@ -193,9 +194,11 @@ class AndroidTvRemoteProtocolTest {
             val client = AndroidTvRemoteTest("127.0.0.1", pairServer.localPort, remoteServer.localPort, connector)
             client.requestPin()
             client.confirmPin(code.poll(5, TimeUnit.SECONDS) ?: error("No pairing code"))
+            val pairedClient = if (restore) AndroidTvRemoteTest("127.0.0.1", pairServer.localPort,
+                remoteServer.localPort, connector, client.credentials()) else client
             var checked = false
             try {
-                client.standby {
+                pairedClient.standby {
                     checked = true
                     if (blocked) throw IllegalStateException("Recording")
                 }

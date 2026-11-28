@@ -187,6 +187,9 @@ internal class PhilipsPairingServer(
             } catch (e: JSONException) { reply(client, 200, startPage(texts.error))
             } catch (e: GeneralSecurityException) { reply(client, 200, startPage(texts.error))
             } catch (e: IllegalArgumentException) { reply(client, 200, startPage(texts.error))
+            } catch (e: java.security.ProviderException) {
+                AppLog.i("Pairing credentials could not be saved: ${e.javaClass.simpleName}")
+                reply(client, 200, startPage(texts.error))
             } catch (e: SecurityException) { reply(client, 200, startPage(texts.error)) }
             pinRequested = false
             return false

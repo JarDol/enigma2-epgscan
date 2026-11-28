@@ -80,6 +80,25 @@ class PhilipsSleepTestTest {
         assertEquals(0, tv.keys)
     }
 
+    @Test fun restoredPairingRetainsDeviceIdentityAndBlocksRecording() {
+        val tv = Tv()
+        val credentials = PhilipsCredentials("0123456789abcdef", "password", ByteArray(32))
+        val client = PhilipsSleepTest("192.168.7.36", tv, credentials)
+        try {
+            client.standby { throw IllegalStateException("Recording") }
+            fail("Recording must block standby")
+        } catch (_: IllegalStateException) { }
+        assertEquals(0, tv.keys)
+        var checks = 0
+        try {
+            client.standby { if (++checks == 2) throw IllegalStateException("Recording") }
+            fail("Recording must block authenticated standby")
+        } catch (_: IllegalStateException) { }
+        assertEquals(0, tv.keys)
+        client.standby()
+        assertEquals(1, tv.keys)
+    }
+
     @Test fun rejectsPublicAndMalformedAddressesAndUnsupportedDigest() {
         assertTrue(PhilipsSleepTest.isLocalAddress("192.168.7.36"))
         assertTrue(PhilipsSleepTest.isLocalAddress("127.0.0.1"))

@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sleep_remote_title">Test uśpienia Android TV Remote</string>
-    <string name="sleep_remote_explain">Test korzysta z usługi Android TV Remote przez przekaźnik EPG Scan beta na dekoderze. Włącz serwer dla E2Stream i sparuj aplikację. Po zamknięciu ustawień wymagane będzie ponowne parowanie.</string>
+    <string name="sleep_remote_explain">Android TV Remote korzysta z przekaźnika EPG Scan na dekoderze. Włącz serwer dla E2Stream i sparuj aplikację. Test uśpi urządzenie po odliczaniu.</string>
     <string name="sleep_remote_failed">Nie udało się połączyć z Android TV Remote lub wykonać polecenia.</string>
     <string name="sleep_remote_pin_hint">Wpisz sześć znaków kodu z ekranu urządzenia.</string>
+    <string name="sleep_method_title">Metoda uśpienia urządzenia</string>
+    <string name="sleep_method_remote">Android TV Remote (przez dekoder)</string>
+    <string name="sleep_method_philips">Philips (JointSpace)</string>
+    <string name="sleep_method_admin">Administrator urządzenia</string>
+    <string name="sleep_pair_selected">Parowanie i test wybranej metody</string>
+    <string name="sleep_pair_first">Najpierw sparuj wybraną metodę uśpienia w ustawieniach.</string>
+    <string name="sleep_network_failed">Nie udało się uśpić urządzenia. Sprawdź połączenie i parowanie.</string>
+    <string name="sleep_network_idle_explain">Po timerze bezczynności aplikacja spróbuje uśpić urządzenie wybraną metodą. Android TV Remote wymaga włączonego serwera E2Stream na dekoderze. Najpierw sparuj wybraną metodę.</string>
     <string name="share_settings_action">Pobierz logi i kopię ustawień przez telefon</string>
     <string name="share_recording_action">Pobierz nagranie na telefon</string>
     <string name="share_title">Pobieranie w sieci lokalnej</string>
@@ -219,10 +227,10 @@
     <string name="sleep_accessibility_not_connected">Włącz usługę E2Stream w ustawieniach dostępności</string>
     <string name="sleep_accessibility_explain">W ustawieniach dostępności włącz usługę „E2Stream — test uśpienia”, a następnie wróć tutaj i uruchom test. Po 10 sekundach aplikacja poprosi system o blokadę ekranu. Nie gwarantuje to czuwania telewizora. Android wyświetli ostrzeżenie o uprawnieniach dostępności; usługa nie odczytuje zawartości ekranów ani nie zapisuje zdarzeń. Po teście możesz ją wyłączyć w tych samych ustawieniach.</string>
     <string name="sleep_accessibility_failed">System odrzucił próbę zablokowania ekranu.</string>
-    <string name="sleep_philips_title">Test uśpienia Philips przez sieć (beta)</string>
+    <string name="sleep_philips_title">Parowanie i test uśpienia Philips</string>
     <string name="sleep_philips_unpaired">Wymaga sparowania</string>
     <string name="sleep_philips_pair">Sparuj</string>
-    <string name="sleep_philips_explain">Test używa lokalnego pilota sieciowego Philips. Do parowania potrzebny jest telefon lub komputer w tej samej sieci. Po sparowaniu uruchom test; WSTECZ anuluje odliczanie. Parowanie jest zapamiętane tylko do zamknięcia ustawień. Test nie zmienia timerów ani nie wymaga uprawnień dostępności.</string>
+    <string name="sleep_philips_explain">Metoda korzysta z lokalnego pilota sieciowego Philips. Do parowania potrzebny jest telefon lub komputer w tej samej sieci. Po sparowaniu uruchom test; WSTECZ anuluje odliczanie.</string>
     <string name="sleep_philips_browser_instructions">Na telefonie lub komputerze w tej samej sieci otwórz:\n\n%1$s\n\nNa stronie wybierz „Wyświetl PIN na TV”, a następnie wpisz tam PIN z ekranu telewizora. Nie zamykaj okna PIN-u na TV. Adres jest ważny 3 minuty. Połączenie ze stroną nie jest szyfrowane: używaj tylko zaufanej sieci i nie udostępniaj adresu.</string>
     <string name="sleep_philips_show_pin">Wyświetl PIN na TV</string>
     <string name="sleep_philips_pin_hint">Wpisz PIN wyświetlony na telewizorze. Nie zamykaj okna PIN-u na TV.</string>

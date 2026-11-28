@@ -11,11 +11,15 @@ import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.KeyPairGenerator
+import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.MessageDigest
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.security.cert.CertificateFactory
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.interfaces.RSAPublicKey
 import java.util.Date
 import javax.net.ssl.X509KeyManager
@@ -33,24 +37,33 @@ import org.spongycastle.jce.provider.BouncyCastleProvider
 import org.spongycastle.operator.jcajce.JcaContentSignerBuilder
 
 internal data class AndroidRemoteRelay(val host: String, val port: Int, val token: String)
+internal data class AndroidRemoteCredentials(val privateKey: ByteArray, val certificate: ByteArray, val peerCertificate: ByteArray)
 
 /**
- * Experimental Android TV Remote v2 client. Credentials live only for this test session.
+ * Android TV Remote v2 client.
  */
 internal class AndroidTvRemoteTest(
     private val host: String,
     private val pairPort: Int = 6467,
     private val remotePort: Int = 6466,
     private val relay: ((Int) -> AndroidRemoteRelay)? = null,
+    credentials: AndroidRemoteCredentials? = null,
 ) : PhilipsPairingServer.PairingTarget {
     override val pinPattern = Regex("[0-9a-fA-F]{6}")
     private val provider = BouncyCastleProvider()
-    private val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-    private val certificate: X509Certificate = run {
+    private fun readCertificate(bytes: ByteArray): X509Certificate =
+        CertificateFactory.getInstance("X.509").generateCertificate(bytes.inputStream()) as X509Certificate
+    private val keyPair = if (credentials == null) {
+        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    } else {
+        KeyPair(readCertificate(credentials.certificate).publicKey,
+            KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(credentials.privateKey)))
+    }
+    private val certificate: X509Certificate = credentials?.let { readCertificate(it.certificate) } ?: run {
         val name = X500Name("CN=E2Stream")
         val now = System.currentTimeMillis()
         val builder = JcaX509v3CertificateBuilder(name, BigInteger(128, SecureRandom()),
-            Date(now - 60_000), Date(now + 365L * 24 * 3600 * 1000), name, keyPair.public)
+            Date(now - 60_000), Date(now + 20L * 365 * 24 * 3600 * 1000), name, keyPair.public)
         builder.addExtension(Extension.basicConstraints, false, BasicConstraints(true))
         builder.addExtension(Extension.subjectAlternativeName, false,
             GeneralNames(GeneralName(GeneralName.dNSName, "E2Stream")))
@@ -60,8 +73,14 @@ internal class AndroidTvRemoteTest(
     private val pairingLock = Any()
     @Volatile private var pairingSocket: Socket? = null
     private var pairingCancelled = false
-    @Volatile private var peerCertificate: X509Certificate? = null
-    @Volatile private var paired = false
+    @Volatile private var peerCertificate: X509Certificate? = credentials?.let { readCertificate(it.peerCertificate) }
+    @Volatile private var paired = credentials != null
+
+    fun credentials(): AndroidRemoteCredentials {
+        if (!paired) throw IOException("Not paired")
+        val peer = peerCertificate ?: throw IOException("Missing TV certificate")
+        return AndroidRemoteCredentials(keyPair.private.encoded, certificate.encoded, peer.encoded)
+    }
 
     private fun connect(port: Int, expected: X509Certificate?, pairing: Boolean = false): SSLSocket {
         val keys = object : X509KeyManager {

@@ -7,6 +7,7 @@ internal class AndroidRemotePairingSession(
     address: String,
     val client: AndroidTvRemoteTest,
     texts: PhilipsPairingServer.Texts,
+    saveCredentials: (AndroidRemoteCredentials) -> Unit = {},
 ) {
     companion object {
         private var active: AndroidRemotePairingSession? = null
@@ -23,7 +24,16 @@ internal class AndroidRemotePairingSession(
         stop()
         onExpired?.invoke(false)
     }
-    private val server = PhilipsPairingServer(address, client, texts, onPaired = {}, onFinished = { success ->
+    private val target = object : PhilipsPairingServer.PairingTarget {
+        override val pinPattern = client.pinPattern
+        override fun requestPin() = client.requestPin()
+        override fun confirmPin(pin: String) {
+            client.confirmPin(pin)
+            saveCredentials(client.credentials())
+        }
+        override fun cancel() = client.cancel()
+    }
+    private val server = PhilipsPairingServer(address, target, texts, onPaired = {}, onFinished = { success ->
         ui.post {
             if (!cancelled) {
                 result = success

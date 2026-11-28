@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ListView
 import android.widget.TextView
@@ -57,7 +59,42 @@ class SleepTestTest {
 
     private fun waitSeconds(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(seconds, TimeUnit.SECONDS)
 
+    @Test fun sleepMethodDefaultsToRemoteAndMigratesExistingAdminOptIn() {
+        val shared = activity.getSharedPreferences("e2stream", Context.MODE_PRIVATE)
+        shared.edit().remove("sleepMethod").putBoolean("sleepDeviceOnIdle", false).commit()
+        assertEquals("remote", Prefs(activity).sleepMethod)
+        shared.edit().remove("sleepMethod").putBoolean("sleepDeviceOnIdle", true).commit()
+        assertEquals("admin", Prefs(activity).sleepMethod)
+        Prefs(activity).sleepDeviceOnIdle = false
+        assertEquals("admin", Prefs(activity).sleepMethod)
+    }
+
+    @Test fun choosingUnpairedMethodDisablesIdleSleep() {
+        val prefs = Prefs(activity)
+        prefs.sleepMethod = "remote"
+        prefs.sleepDeviceOnIdle = true
+        activity.getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE).edit().clear().commit()
+        SettingsActivity::class.java.getDeclaredMethod("openSection", String::class.java)
+            .apply { isAccessible = true }.invoke(activity, "Ogólne")
+        val list = activity.findViewById<ListView>(R.id.settingsList)
+        val index = (0 until list.count).first {
+            list.adapter.getView(it, null, list).findViewById<TextView>(R.id.label)?.text ==
+                activity.getString(R.string.sleep_method_title)
+        }
+        list.performItemClick(list.adapter.getView(index, null, list), index, index.toLong())
+        fun findList(view: View): ListView? {
+            if (view is ListView) return view
+            if (view is ViewGroup) for (i in 0 until view.childCount) findList(view.getChildAt(i))?.let { return it }
+            return null
+        }
+        val choices = findList(TvDialog.top()!!.window!!.decorView)!!
+        choices.performItemClick(choices.adapter.getView(1, null, choices), 1, choices.adapter.getItemId(1))
+        assertEquals("philips", prefs.sleepMethod)
+        assertFalse(prefs.sleepDeviceOnIdle)
+    }
+
     @Test fun idleSleepMenuRequestsPermissionAndAllowsRevocation() {
+        Prefs(activity).sleepMethod = "admin"
         SettingsActivity::class.java.getDeclaredMethod("openSection", String::class.java)
             .apply { isAccessible = true }.invoke(activity, "Ogólne")
         val list = activity.findViewById<ListView>(R.id.settingsList)

@@ -409,13 +409,12 @@ def _resource():
 						model = BoxInfo.getItem("displaymodel") or BoxInfo.getItem("model")
 					except Exception:
 						model = ""
-					features = ["services", "pids", "sync", "pack", "upload", "stream_eit", "rename_device"]
-					if "-beta." in VERSION:
-						features.append("android_remote_relay")
+					features = ["services", "pids", "sync", "pack", "upload", "stream_eit", "rename_device",
+						"android_remote_relay"]
 					return self._json(request, {"name": "EPG Scan", "version": VERSION, "api": API,
 						"features": features, "model": model,
 						"time": int(time.time()), "stream_eit": stream_eit()})
-				if path == "/api/remote-relay" and request.method == b"POST" and "-beta." in VERSION:
+				if path == "/api/remote-relay" and request.method == b"POST":
 					from .remoterelay import start as start_relay
 					try:
 						port = int(self._arg(request, "port"))
