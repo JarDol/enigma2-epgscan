@@ -60,7 +60,12 @@ class PhilipsPairingServerTest {
         server.start()
         try {
             assertEquals(404, request(server.url.substringBeforeLast('/') + "/wrong").first)
-            assertEquals(200, request(server.url).first)
+            val page = request(server.url)
+            assertEquals(200, page.first)
+            assertTrue(page.second.contains("id=\"pairing-entry\" hidden"))
+            assertTrue(page.second.contains("name=\"pin\""))
+            assertTrue(page.second.contains("entry.hidden = false"))
+            assertTrue(page.second.contains("submit.disabled = true"))
             assertEquals(0, tv.requests)
             assertEquals(405, request(server.url + "/start").first)
             assertTrue(request(server.url + "/start", "").second.contains("Enter PIN"))
@@ -74,6 +79,44 @@ class PhilipsPairingServerTest {
             assertTrue(paired.await(5, TimeUnit.SECONDS))
             assertTrue(finished.await(5, TimeUnit.SECONDS))
             assertEquals(1, tv.grants)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test fun startReportsWhetherPinRequestSucceeded() {
+        var fail = false
+        val target = object : PhilipsPairingServer.PairingTarget {
+            override val pinPattern = Regex("[0-9]{4}")
+            override fun requestPin() {
+                if (fail) throw java.io.IOException("Unavailable")
+            }
+            override fun confirmPin(pin: String) = Unit
+        }
+        val server = PhilipsPairingServer("127.0.0.1", target, texts, {}, {})
+        server.start()
+        try {
+            fun start(): HttpURLConnection = (URL(server.url + "/start").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3000
+                readTimeout = 3000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                outputStream.use { }
+            }
+            fail = true
+            start().also {
+                assertEquals(200, it.responseCode)
+                assertNull(it.getHeaderField("X-Pairing-Ready"))
+                assertTrue(it.inputStream.bufferedReader().use { reader -> reader.readText() }.contains("Error"))
+                it.disconnect()
+            }
+            fail = false
+            start().also {
+                assertEquals(200, it.responseCode)
+                assertEquals("1", it.getHeaderField("X-Pairing-Ready"))
+                it.disconnect()
+            }
         } finally {
             server.stop()
         }

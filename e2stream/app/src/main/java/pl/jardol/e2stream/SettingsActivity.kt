@@ -66,6 +66,7 @@ class SettingsActivity : Activity() {
     private var androidRemoteSession: AndroidRemotePairingSession? = null
     private var androidRemoteDialog: Dialog? = null
     private var androidRemoteGeneration = 0
+    private var resumeAndroidRemotePairing = false
     private var shareSession: LocalShareSession? = null
     private var sleepPermissionPending = false
     private val adapter = Adapter()
@@ -533,6 +534,23 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (resumeAndroidRemotePairing) {
+            resumeAndroidRemotePairing = false
+            fun resumePairing() {
+                androidRemoteSession?.let { session ->
+                    androidRemoteDialog?.dismiss()
+                    showAndroidRemotePairing(session)
+                }
+            }
+            if (PinLock.isUnlocked(p)) resumePairing()
+            else {
+                asking = true
+                PinLock.ask(this, p, cancelable = false, onCancel = { asking = false; finish() }) {
+                    asking = false
+                    resumePairing()
+                }
+            }
+        }
         if (sleepPermissionPending) {
             sleepPermissionPending = false
             p.sleepDeviceOnIdle = sleepAdminActive()
@@ -639,11 +657,17 @@ class SettingsActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        if (androidRemoteSession?.keepInBackground == true) {
+            resumeAndroidRemotePairing = true
+            androidRemoteSession?.detach()
+        }
         cancelSleepTest()
         ui.removeCallbacks(relock)
         if (changed) { p.bump(); changed = false }
         SyncManager.syncAsync() // zmiany od razu na dekoder
     }
+
+    internal fun preserveForAndroidPairing() = androidRemoteSession?.keepInBackground == true
 
     override fun onDestroy() {
         stopPhilipsPairing()

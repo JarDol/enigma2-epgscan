@@ -163,7 +163,7 @@ internal class PhilipsPairingServer(
                 onPinRequest()
                 tv.requestPin()
                 pinRequested = true
-                reply(client, 200, pinPage(""))
+                reply(client, 200, pinPage(""), pairingReady = true)
             } catch (e: IOException) { reply(client, 200, startPage(texts.error))
             } catch (e: JSONException) { reply(client, 200, startPage(texts.error))
             } catch (e: GeneralSecurityException) { reply(client, 200, startPage(texts.error))
@@ -199,12 +199,44 @@ internal class PhilipsPairingServer(
     }
 
     private fun startPage(error: String = "") = page(
-        "<p>${escape(error)}</p><form method=\"post\" action=\"/$token/start\"><button>${escape(if (error.isEmpty()) texts.start else texts.retry)}</button></form>")
+        "<p id=\"pairing-error\" aria-live=\"polite\" data-error=\"${escape(texts.error)}\">${escape(error)}</p>" +
+            "<form id=\"pairing-start\" method=\"post\" action=\"/$token/start\"><button>${escape(if (error.isEmpty()) texts.start else texts.retry)}</button></form>" +
+            "<section id=\"pairing-entry\" hidden>${pinForm("")}</section>" +
+            """<script nonce="$token">
+                const start = document.getElementById('pairing-start');
+                const entry = document.getElementById('pairing-entry');
+                const error = document.getElementById('pairing-error');
+                const input = entry.querySelector('input');
+                const submit = entry.querySelector('button');
+                entry.querySelector('form').addEventListener('submit', event => {
+                    if (submit.disabled) event.preventDefault();
+                });
+                start.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    start.hidden = true;
+                    entry.hidden = false;
+                    submit.disabled = true;
+                    error.textContent = '';
+                    input.focus();
+                    try {
+                        const response = await fetch(start.action, {
+                            method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: ''
+                        });
+                        if (!response.ok || response.headers.get('X-Pairing-Ready') !== '1') throw new Error();
+                        submit.disabled = false;
+                    } catch (_) {
+                        error.textContent = error.dataset.error;
+                        start.hidden = false;
+                    }
+                });
+            </script>""")
 
-    private fun pinPage(error: String) = page(
+    private fun pinForm(error: String) =
         "<p>${escape(texts.pinHint)}</p><p>${escape(error)}</p><form method=\"post\" action=\"/$token/pin\">" +
             "<input name=\"pin\" type=\"password\" inputmode=\"${tv.inputMode}\" autocomplete=\"off\" required>" +
-            "<button>${escape(texts.submit)}</button></form>")
+            "<button>${escape(texts.submit)}</button></form>"
+
+    private fun pinPage(error: String) = page(pinForm(error))
 
     private fun page(content: String) = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
         "<title>${escape(texts.title)}</title><style>body{font:18px sans-serif;max-width:34em;margin:2em auto;padding:0 1em}" +
@@ -213,12 +245,13 @@ internal class PhilipsPairingServer(
     private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;")
         .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
-    private fun reply(client: Socket, status: Int, html: String) {
+    private fun reply(client: Socket, status: Int, html: String, pairingReady: Boolean = false) {
         val body = html.toByteArray(StandardCharsets.UTF_8)
         val reason = when (status) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; 404 -> "Not Found"; else -> "Method Not Allowed" }
         val headers = "HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\n" +
             "Content-Length: ${body.size}\r\nConnection: close\r\nCache-Control: no-store\r\n" +
-            "Content-Security-Policy: default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; base-uri 'none'\r\n" +
+            "Content-Security-Policy: default-src 'none'; form-action 'self'; connect-src 'self'; script-src 'nonce-$token'; style-src 'unsafe-inline'; base-uri 'none'\r\n" +
+            (if (pairingReady) "X-Pairing-Ready: 1\r\n" else "") +
             "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n"
         client.getOutputStream().apply { write(headers.toByteArray(StandardCharsets.US_ASCII)); write(body); flush() }
     }

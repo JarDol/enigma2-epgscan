@@ -2,6 +2,7 @@ package pl.jardol.e2stream
 
 import android.app.Application
 import android.os.Looper
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertFalse
@@ -28,7 +29,7 @@ import javax.net.ssl.SSLSocket
 class AndroidRemotePairingLifecycleTest {
     @Test fun activePairingSurvivesSettingsRecreation() = runPairing(finishForBackground = false)
 
-    @Test fun activePairingSurvivesBackgroundLockAndSettingsFinish() = runPairing(finishForBackground = true)
+    @Test fun activePairingKeepsSettingsAndLocksOnBackground() = runPairing(finishForBackground = true)
 
     private fun runPairing(finishForBackground: Boolean) {
         val application = RuntimeEnvironment.getApplication()
@@ -90,9 +91,8 @@ class AndroidRemotePairingLifecycleTest {
             val code = pin.poll(5, TimeUnit.SECONDS) ?: error("No pairing PIN")
             if (finishForBackground) {
                 controller.pause().stop()
-                assertTrue(before.isFinishing)
+                assertFalse(before.isFinishing)
                 assertFalse(PinLock.isUnlocked(prefs))
-                controller.destroy()
                 assertSame(session, AndroidRemotePairingSession.pending())
             } else {
                 controller.recreate()
@@ -105,10 +105,14 @@ class AndroidRemotePairingLifecycleTest {
             assertTrue(saved.poll(5, TimeUnit.SECONDS)!!.privateKey.isNotEmpty())
             server.get(5, TimeUnit.SECONDS)
             if (finishForBackground) {
-                PinLock.unlock(prefs)
-                controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
-                SettingsActivity::class.java.getDeclaredMethod("showAndroidRemoteTest")
-                    .apply { isAccessible = true }.invoke(controller.get())
+                controller.restart().start().resume().visible()
+                assertSame(before, controller.get())
+                assertFalse(PinLock.isUnlocked(prefs))
+                val dialog = TvDialog.top() ?: error("Settings PIN prompt missing")
+                for (key in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
+                    dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                }
+                assertTrue(PinLock.isUnlocked(prefs))
             }
             val after = controller.get()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
