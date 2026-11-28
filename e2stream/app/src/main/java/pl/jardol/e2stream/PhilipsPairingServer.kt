@@ -22,7 +22,8 @@ internal class PhilipsPairingServer(
     private val tv: PairingTarget,
     private val texts: Texts,
     private val onPaired: () -> Unit,
-    private val onFinished: (Boolean) -> Unit
+    private val onFinished: (Boolean) -> Unit,
+    private val onPinRequest: () -> Unit = {},
 ) {
     interface PairingTarget {
         val pinPattern: Regex
@@ -159,6 +160,7 @@ internal class PhilipsPairingServer(
         if (path == "/$token/start") {
             pinRequested = false
             try {
+                onPinRequest()
                 tv.requestPin()
                 pinRequested = true
                 reply(client, 200, pinPage(""))

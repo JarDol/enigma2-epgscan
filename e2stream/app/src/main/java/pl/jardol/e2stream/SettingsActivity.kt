@@ -633,7 +633,8 @@ class SettingsActivity : Activity() {
 
     override fun onDestroy() {
         stopPhilipsPairing()
-        if (isChangingConfigurations && androidRemoteSession != null) {
+        if (androidRemoteSession != null &&
+            (isChangingConfigurations || androidRemoteSession?.keepInBackground == true)) {
             androidRemoteSession?.detach()
             androidRemoteDialog?.dismiss()
             androidRemoteDialog = null
@@ -852,6 +853,12 @@ class SettingsActivity : Activity() {
     private fun showAndroidRemoteTest() {
         if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) { toast(getString(R.string.sleep_test_recording)); return }
         if (philipsBusy) { toast(getString(R.string.sleep_philips_busy)); return }
+        val pending = AndroidRemotePairingSession.pending()
+        if (androidRemoteSession == null && pending != null) {
+            androidRemoteSession = pending
+            showAndroidRemotePairing(pending)
+            return
+        }
         val actions = mutableListOf(TvDialog.Btn(getString(R.string.sleep_philips_pair)) { startAndroidRemotePairing() })
         if (androidRemoteTest != null) actions += TvDialog.Btn(getString(R.string.sleep_test_start)) {
             startSleepCountdown(SleepTestMode.ANDROID_REMOTE)
@@ -916,6 +923,7 @@ class SettingsActivity : Activity() {
             if (androidRemoteSession === session && !isFinishing && !isDestroyed) {
                 androidRemoteSession = null
                 session.detach()
+                session.release()
                 androidRemoteDialog?.dismiss()
                 androidRemoteDialog = null
                 if (success) {

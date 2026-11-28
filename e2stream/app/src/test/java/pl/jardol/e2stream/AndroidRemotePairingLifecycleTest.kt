@@ -4,12 +4,15 @@ import android.app.Application
 import android.os.Looper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.HttpURLConnection
@@ -23,8 +26,19 @@ import javax.net.ssl.SSLSocket
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class AndroidRemotePairingLifecycleTest {
-    @Test fun activePairingSurvivesSettingsRecreation() {
-        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+    @Test fun activePairingSurvivesSettingsRecreation() = runPairing(finishForBackground = false)
+
+    @Test fun activePairingSurvivesBackgroundLockAndSettingsFinish() = runPairing(finishForBackground = true)
+
+    private fun runPairing(finishForBackground: Boolean) {
+        val application = RuntimeEnvironment.getApplication()
+        val prefs = Prefs(application)
+        if (finishForBackground) {
+            prefs.pin = "1234"
+            PinLock.unlock(prefs)
+            PinLock.watch(application)
+        }
+        var controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
         val protocol = AndroidTvRemoteProtocolTest()
         val (pairServer, remoteServer) = protocol.servers()
@@ -73,13 +87,28 @@ class AndroidRemotePairingLifecycleTest {
             if (!start.contains("Enter PIN")) server.get(5, TimeUnit.SECONDS)
             assertTrue(start, start.contains("Enter PIN"))
             val code = pin.poll(5, TimeUnit.SECONDS) ?: error("No pairing PIN")
-            controller.recreate()
-            val after = controller.get()
-            assertNotSame(before, after)
-            assertSame(session, field.get(after))
-            assertTrue(TvDialog.top()!!.isShowing)
+            if (finishForBackground) {
+                controller.pause().stop()
+                assertTrue(before.isFinishing)
+                assertFalse(PinLock.isUnlocked(prefs))
+                controller.destroy()
+                assertSame(session, AndroidRemotePairingSession.pending())
+            } else {
+                controller.recreate()
+                val after = controller.get()
+                assertNotSame(before, after)
+                assertSame(session, field.get(after))
+                assertTrue(TvDialog.top()!!.isShowing)
+            }
             assertTrue(post("/pin", "pin=$code").contains("Paired"))
             server.get(5, TimeUnit.SECONDS)
+            if (finishForBackground) {
+                PinLock.unlock(prefs)
+                controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+                SettingsActivity::class.java.getDeclaredMethod("showAndroidRemoteTest")
+                    .apply { isAccessible = true }.invoke(controller.get())
+            }
+            val after = controller.get()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (clientField.get(after) == null && System.nanoTime() < deadline) {
                 Thread.sleep(20)
@@ -87,13 +116,57 @@ class AndroidRemotePairingLifecycleTest {
             }
             assertSame(session.client, clientField.get(after))
             assertEquals(null, field.get(after))
+            assertNull(AndroidRemotePairingSession.pending())
         } finally {
             controller.pause().stop().destroy()
             session.stop()
             TvDialog.dismissAll()
+            prefs.pin = ""
+            PinLock.lock()
             pairServer.close()
             remoteServer.close()
             executor.shutdownNow()
+        }
+    }
+
+    @Test fun leavingBeforePinRequestCancelsPairing() {
+        val application = RuntimeEnvironment.getApplication()
+        PinLock.watch(application)
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
+        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest(), texts)
+        try {
+            val activity = controller.get()
+            SettingsActivity::class.java.getDeclaredField("androidRemoteSession")
+                .apply { isAccessible = true }.set(activity, session)
+            SettingsActivity::class.java.getDeclaredMethod("showAndroidRemotePairing", AndroidRemotePairingSession::class.java)
+                .apply { isAccessible = true }.invoke(activity, session)
+            session.start()
+            controller.pause().stop()
+            assertTrue(activity.isFinishing)
+            controller.destroy()
+            assertNull(AndroidRemotePairingSession.pending())
+        } finally {
+            session.stop()
+            TvDialog.dismissAll()
+        }
+    }
+
+    @Test fun expiryClearsSessionAndNotifiesOnlyOnce() {
+        val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
+        val session = AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest(), texts)
+        val results = mutableListOf<Boolean>()
+        try {
+            session.attach { results += it }
+            session.start()
+            shadowOf(Looper.getMainLooper()).idleFor(180, TimeUnit.SECONDS)
+            assertEquals(listOf(false), results)
+            assertNull(AndroidRemotePairingSession.pending())
+            session.stop()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(false), results)
+        } finally {
+            session.stop()
         }
     }
 }
