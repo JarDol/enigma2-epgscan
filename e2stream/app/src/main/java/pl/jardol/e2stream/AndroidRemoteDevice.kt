@@ -20,9 +20,13 @@ internal class LocalAndroidRemoteDevice(
     private val pause: (Long) -> Unit = Thread::sleep,
 ) : AndroidRemoteDevice {
     companion object {
+        internal fun isRemoteInput(name: String, vendorId: Int, productId: Int): Boolean =
+            name in setOf("virtual-remote", "virtual-remote-2") &&
+                vendorId == 0x18d1 && productId == 0x0100
+
         private fun remoteDevices(): Set<Int> = InputDevice.getDeviceIds().filter { id ->
             InputDevice.getDevice(id)?.let {
-                it.name == "virtual-remote" && it.vendorId == 0x18d1 && it.productId == 0x0100
+                isRemoteInput(it.name, it.vendorId, it.productId)
             } == true
         }.toSet()
     }

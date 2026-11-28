@@ -15,6 +15,26 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AndroidRemoteDeviceTest {
+    @Test fun recognizesPhilipsRemoteWithoutAcceptingUnrelatedInputs() {
+        assertTrue(LocalAndroidRemoteDevice.isRemoteInput("virtual-remote", 0x18d1, 0x0100))
+        assertTrue(LocalAndroidRemoteDevice.isRemoteInput("virtual-remote-2", 0x18d1, 0x0100))
+        assertFalse(LocalAndroidRemoteDevice.isRemoteInput("virtual-remote-2", 0x18d1, 0x0101))
+        assertFalse(LocalAndroidRemoteDevice.isRemoteInput("virtual-remote-2", 0x18d2, 0x0100))
+        assertFalse(LocalAndroidRemoteDevice.isRemoteInput("virtual-remote-other", 0x18d1, 0x0100))
+    }
+
+    @Test fun waitsForNewPhilipsRemoteWhenAnotherIsAlreadyPresent() {
+        var time = 0L
+        val device = LocalAndroidRemoteDevice(RuntimeEnvironment.getApplication(), devices = {
+            val inputs = if (time < 100) listOf(126) else listOf(126, 131)
+            inputs.filter {
+                LocalAndroidRemoteDevice.isRemoteInput("virtual-remote-2", 0x18d1, 0x0100)
+            }.toSet()
+        }, now = { time }, pause = { time += it })
+        device.use { it.awaitRemote() }
+        assertEquals(100L, time)
+    }
+
     @Test fun waitsForNewRemoteRatherThanAnExistingOne() {
         var time = 0L
         val device = LocalAndroidRemoteDevice(RuntimeEnvironment.getApplication(),
