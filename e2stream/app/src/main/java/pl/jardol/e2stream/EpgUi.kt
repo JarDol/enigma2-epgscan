@@ -222,9 +222,7 @@ class EpgUi(
         val returnToSchedule = if (scheduledTimer != null) onReturn else null
         val btns = mutableListOf<TvDialog.Btn>()
         if (ref.isNotBlank()) {
-            if (isCurrentChannel) {
-                btns += TvDialog.Btn(a.getString(R.string.epg_watch))
-            } else {
+            if (!isCurrentChannel) {
                 btns += TvDialog.Btn(a.getString(R.string.epg_switch_channel)) {
                     confirmAction(
                         a.getString(R.string.epg_confirm_switch),

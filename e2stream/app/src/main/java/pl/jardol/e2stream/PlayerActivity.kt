@@ -6871,17 +6871,22 @@ class PlayerActivity : Activity() {
 
     // ---------------------------------------------------------------- dźwięk
 
-    private fun showChannelEpg(ch: Channel? = playList.getOrNull(playIndex)) {
-        if (ch == null) return
+    private fun hideChannelBanner() {
         if (tsChBar) {
             ui.removeCallbacks(hideBanner)
             hideBanner.run()
         }
+    }
+
+    private fun showChannelEpg(ch: Channel? = playList.getOrNull(playIndex)) {
+        if (ch == null) return
+        hideChannelBanner()
         epg.showChannelEpg(ch)
     }
 
     private fun showCurrentEvent() {
         val current = playList.getOrNull(playIndex) ?: return
+        hideChannelBanner()
         epg.showCurrentEvent(current) { ev ->
             val rec = if (!recMode && isMainBuf(current)) mainRecButtons(current, ev) else emptyList()
             rec + listOf(

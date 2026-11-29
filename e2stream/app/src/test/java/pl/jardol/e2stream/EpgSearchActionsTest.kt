@@ -34,6 +34,7 @@ class EpgSearchActionsTest {
     private val ref = "1:0:1:123:456:789:0:0:0:0:"
     private val begin = System.currentTimeMillis() / 1000 + 3600
     @Volatile private var success = true
+    private var currentChannel: Channel? = null
     private val messages = mutableListOf<Pair<String, Boolean>>()
     private lateinit var epg: EpgUi
 
@@ -62,7 +63,7 @@ class EpgSearchActionsTest {
         serverThread.start()
         val prefs = Prefs(activity).apply { host = "127.0.0.1"; httpPort = server.localPort }
         val host = object : EpgUi.Host {
-            override fun current(): Channel? = null
+            override fun current(): Channel? = currentChannel
             override fun bouquetChannels(): List<Channel> = emptyList()
             override fun bouquetList(): List<Bouquet> = emptyList()
             override fun currentBouquet(): Bouquet? = null
@@ -196,6 +197,26 @@ class EpgSearchActionsTest {
         assertTrue(clicked)
     }
 
+    @Test fun currentChannelDescriptionOmitsWatchAndBackReturnsToSchedule() {
+        val channel = Channel(1, "Kanał", ref)
+        currentChannel = channel
+        val start = System.currentTimeMillis() / 1000 - 60
+        val event = EpgEvent(1, start, 3600, "Program", "", "", ref.removeSuffix(":"), channel.name)
+        val scheduled = ZapTimers.Timer(ref, channel.name, event.title, start, start + 3600, 1)
+        var returned = false
+        epg.showEvent(event, null, scheduledTimer = scheduled, onReturn = { returned = true })
+        val dialog = TvDialog.top()!!
+        val root = dialog.window!!.decorView
+        assertEquals(activity.getString(R.string.epg_record_receiver),
+            root.findViewWithTag<Button>("chip_0").text.toString())
+        assertEquals(activity.getString(R.string.epg_remove_switch),
+            root.findViewWithTag<Button>("chip_1").text.toString())
+        assertNull(root.findViewWithTag<Button>("chip_2"))
+        dialog.cancel()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(returned)
+    }
+
     @Test
     @Config(qualifiers = "pl-w960dp-h540dp-land-tvdpi")
     fun eventDialogUsesLargerAreaAndWrapsActionsWhenNeeded() {
@@ -269,7 +290,7 @@ class EpgSearchActionsTest {
         assertDialogSize((metrics.widthPixels * 0.85f).toInt(), (metrics.heightPixels * 0.9f).toInt())
     }
 
-    @Test fun eitButtonFollowsWatchAndReturnsToOriginalEvent() {
+    @Test fun eitButtonFollowsSwitchAndReturnsToOriginalEvent() {
         epg.eitOnly = true
         val channel = Channel(1, "Kanał", ref)
         val start = System.currentTimeMillis() / 1000 - 60

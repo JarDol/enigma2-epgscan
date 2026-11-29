@@ -217,6 +217,39 @@ class PlayerActionMenusTest {
         assertEquals(View.VISIBLE, banner.visibility)
     }
 
+    @Test fun openingCurrentEventHidesChannelBannerButNotTimeshiftControls() {
+        val banner = get<View>("banner")
+        call("showBanner", main)
+        call("doAct", Act.EPG_EVENT, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(View.GONE, banner.visibility)
+        assertFalse(get<Boolean>("tsChBar"))
+        drain()
+        assertEquals(View.GONE, banner.visibility)
+        TvDialog.dismissAll()
+        banner.visibility = View.VISIBLE
+        set("tsChBar", false)
+        call("showCurrentEvent")
+        assertEquals(View.VISIBLE, banner.visibility)
+        drain()
+    }
+
+    @Test fun openingDescriptionKeepsChannelListAndHistoryVisible() {
+        val panel = get<View>("panel")
+        val channelList = get<ListView>("list")
+        for (history in listOf(false, true)) {
+            set("panelHist", history)
+            set("panelList", listOf(main, other))
+            panel.visibility = View.VISIBLE
+            call("refreshPanel", 1)
+            channelList.onItemLongClickListener!!.onItemLongClick(channelList, null, 1, 1)
+            drain()
+            assertEquals(View.VISIBLE, panel.visibility)
+            TvDialog.top()!!.cancel()
+            assertEquals(View.VISIBLE, panel.visibility)
+            assertEquals(1, channelList.selectedItemPosition)
+        }
+    }
+
     private fun activePairing(): AndroidRemotePairingSession {
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
         return AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts).also {
