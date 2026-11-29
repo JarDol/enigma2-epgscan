@@ -202,6 +202,9 @@ class PlayerActivity : Activity() {
     private var localPanelCache: Pair<String, List<Channel>>? = null
     private var panelLoadGeneration = 0
     private val adapter = ChannelAdapter()
+    private lateinit var channelListSpacer: View
+    private var channelListSpacerActive = false
+    private var panelPositionGeneration = 0
 
     private var currentUrl: String? = null
     private var restarts = 0
@@ -343,7 +346,17 @@ class PlayerActivity : Activity() {
         stats = findViewById(R.id.stats)
         message = findViewById(R.id.message)
 
+        channelListSpacer = View(this).apply {
+            layoutParams = android.widget.AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0)
+        }
+        list.addFooterView(channelListSpacer, null, false)
         list.adapter = adapter
+        list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (channelListSpacerActive && bottom - top != oldBottom - oldTop) {
+                channelListSpacer.layoutParams.height = bottom - top
+                channelListSpacer.requestLayout()
+            }
+        }
         // dotyk (tablet/telefon): stuknięcie = lista kanałów, przytrzymanie = menu
         playerView.setOnClickListener { if (panel.visibility == View.VISIBLE) hidePanel() else showPanel() }
         playerView.setOnLongClickListener { showQuickMenu(); true }
@@ -2097,6 +2110,7 @@ class PlayerActivity : Activity() {
     private var panelPip = false
 
     private fun showHistory() {
+        removeChannelListSpacer()
         if (bouquets.isEmpty() || recMode) { showPanel(); return }
         val h = historyChannels()
         if (h.isEmpty()) { showPanel(); return }
@@ -2120,6 +2134,11 @@ class PlayerActivity : Activity() {
         if ((recMode || panelOnRec) && bouquets.any { it.ref == recBqRef }) { showRecordings(); return }
         panelBouquet = playBouquet
         panelList = playList
+        if (panelList.isNotEmpty()) {
+            channelListSpacerActive = true
+            channelListSpacer.layoutParams.height = list.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            channelListSpacer.requestLayout()
+        }
         refreshPanel(playIndex.coerceAtLeast(0))
         panel.visibility = View.VISIBLE
         resetPanelTimer()
@@ -2127,9 +2146,29 @@ class PlayerActivity : Activity() {
         list.requestFocus()
         loadPanelEpg()
         playList.getOrNull(playIndex)?.let { showInfo(it) }
+        if (panelList.isNotEmpty()) {
+            val channels = panelList
+            val selected = playIndex.coerceIn(0, channels.lastIndex)
+            val generation = ++panelPositionGeneration
+            list.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                private var attempts = 0
+                override fun onGlobalLayout() {
+                    val valid = panel.visibility == View.VISIBLE && panelList === channels && channelListSpacerActive &&
+                        panelPositionGeneration == generation && list.selectedItemPosition == selected
+                    val aligned = list.firstVisiblePosition == selected && list.getChildAt(0)?.top == list.listPaddingTop
+                    if (!valid || aligned || attempts == 3) {
+                        if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    } else {
+                        attempts++
+                        list.setSelectionFromTop(selected, 0)
+                    }
+                }
+            })
+        }
     }
 
     private fun hidePanel() {
+        removeChannelListSpacer()
         panelPip = false
         panelTimer.setActive(false)
         panel.visibility = View.GONE
@@ -2427,12 +2466,12 @@ class PlayerActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) { notePilotInput(); resetPanelTimer(); sleepInput() }
+        if (event.action == KeyEvent.ACTION_DOWN) { panelPositionGeneration++; notePilotInput(); resetPanelTimer(); sleepInput() }
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN) { resetPanelTimer(); sleepInput() }
+        if (event.action == MotionEvent.ACTION_DOWN) { panelPositionGeneration++; resetPanelTimer(); sleepInput() }
         return super.dispatchTouchEvent(event)
     }
 
@@ -2446,8 +2485,15 @@ class PlayerActivity : Activity() {
         else clearPanelInfo()
     }
 
+    private fun removeChannelListSpacer() {
+        channelListSpacerActive = false
+        channelListSpacer.layoutParams.height = 0
+        channelListSpacer.requestLayout()
+    }
+
     private fun panelBouquetStep(d: Int) {
         if (bouquets.isEmpty() || panelHist) return
+        removeChannelListSpacer()
         val generation = ++panelLoadGeneration
         var b = ((panelBouquet + d) % bouquets.size + bouquets.size) % bouquets.size
         // wybór kanału do PiP — bukiety nagrań pomijane
@@ -3859,6 +3905,7 @@ class PlayerActivity : Activity() {
             loadPanelEpg()
         } else showPanel()
         if (panel.visibility != View.VISIBLE) return
+        removeChannelListSpacer()
         panelPip = true
         refreshPanel(if (recMode) playIndex.coerceAtLeast(0) else list.selectedItemPosition.coerceAtLeast(0))
     }

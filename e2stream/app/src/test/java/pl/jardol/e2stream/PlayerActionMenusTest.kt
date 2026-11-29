@@ -152,6 +152,52 @@ class PlayerActionMenusTest {
         assertEquals(0, get<ListView>("list").selectedItemPosition)
     }
 
+    @Test fun openingChannelListPutsPlayingChannelAtTop() {
+        val channels = (0 until 12).map { Channel(it + 1, "Kanał $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
+        set("playList", channels)
+        val channelList = get<ListView>("list")
+        fun layout() {
+            shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        }
+        for (index in listOf(8, channels.lastIndex)) {
+            set("playIndex", 1)
+            call("showPanel")
+            layout()
+            channelList.setSelection(1)
+            layout()
+            call("hidePanel")
+            set("playIndex", index)
+            call("showPanel")
+            layout()
+            layout()
+            layout()
+            layout()
+            assertEquals(index, channelList.selectedItemPosition)
+            assertEquals(index, channelList.firstVisiblePosition)
+            assertEquals(channelList.paddingTop, channelList.getChildAt(0).top)
+            assertEquals(channels, get<List<Channel>>("panelList"))
+        }
+        assertFalse(channelList.adapter.isEnabled(channels.size))
+        channelList.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+        layout()
+        assertEquals(0, channelList.selectedItemPosition)
+        call("panelBouquetStep", 1)
+        layout()
+        assertEquals(0, channelList.adapter.getView(channels.size, null, channelList).layoutParams.height)
+    }
+
+    @Test fun channelListDoesNotOverrideNavigationWhileOpening() {
+        val channels = (0 until 12).map { Channel(it + 1, "Kanał $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
+        set("playList", channels)
+        set("playIndex", 8)
+        call("showPanel")
+        val channelList = get<ListView>("list")
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+        channelList.setSelection(4)
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals(4, channelList.selectedItemPosition)
+    }
+
     private fun activePairing(): AndroidRemotePairingSession {
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
         return AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts).also {
