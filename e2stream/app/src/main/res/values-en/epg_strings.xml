@@ -9,6 +9,7 @@
     <string name="epg_remaining">\u0020\u0020•\u0020\u0020%1$d min remaining</string>
     <string name="epg_until">until</string>
     <string name="epg_watch">Watch</string>
+    <string name="epg_eit">EPG EIT</string>
     <string name="epg_switch_channel">Switch</string>
     <string name="epg_confirm_switch">Confirm switch</string>
     <string name="epg_switch_question">Switch to %1$s?</string>

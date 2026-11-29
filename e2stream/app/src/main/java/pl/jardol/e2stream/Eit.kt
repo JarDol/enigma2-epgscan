@@ -267,3 +267,52 @@ object EitMerge {
             if (same) null else old to e
         }
 }
+
+internal object EitEpg {
+    fun reconcile(base: List<EpgEvent>, eit: List<EpgEvent>, correctTimes: Boolean): List<EpgEvent> {
+        val result = base.toMutableList()
+        val matched = mutableSetOf<Int>()
+        for (event in eit.sortedBy { it.begin }) {
+            val index = base.indices.filter { it !in matched && overlaps(base[it], event) }
+                .maxByOrNull { overlap(base[it], event) }
+            if (index != null) {
+                matched += index
+                val old = base[index]
+                if (correctTimes && sameProgramme(old.title, event.title)) {
+                    result[index] = old.copy(begin = event.begin, duration = event.duration)
+                } else if (correctTimes && event.title.isNotBlank() &&
+                    (kotlin.math.abs(old.begin - event.begin) > 60 ||
+                        kotlin.math.abs(old.end - event.end) > 120)) {
+                    result[index] = event
+                }
+            } else if (base.none { overlaps(it, event) }) {
+                result += event
+            }
+        }
+        return result.sortedBy { it.begin }
+    }
+
+    fun alternative(displayed: EpgEvent, eit: List<EpgEvent>, now: Long): EpgEvent? {
+        val candidate = eit.filter { it.end > now && overlaps(it, displayed) }
+            .maxByOrNull { overlap(it, displayed) } ?: return null
+        fun normalized(value: String) = value.trim().replace(Regex("\\s+"), " ")
+        val same = displayed.begin == candidate.begin && displayed.end == candidate.end &&
+            normalized(displayed.title).equals(normalized(candidate.title), ignoreCase = true) &&
+            normalized(EventCard.body(displayed)) == normalized(EventCard.body(candidate))
+        return candidate.takeUnless { same }
+    }
+
+    private fun overlaps(a: EpgEvent, b: EpgEvent) = a.begin < b.end && a.end > b.begin
+    private fun overlap(a: EpgEvent, b: EpgEvent) = minOf(a.end, b.end) - maxOf(a.begin, b.begin)
+
+    private fun sameProgramme(a: String, b: String): Boolean {
+        fun normalize(s: String) = s.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+        val first = normalize(a)
+        val second = normalize(b)
+        if (first.isEmpty() || second.isEmpty()) return false
+        if (first == second) return true
+        val short = if (first.length < second.length) first else second
+        val long = if (first.length < second.length) second else first
+        return long.startsWith(short) && !long[short.length].isLetterOrDigit()
+    }
+}

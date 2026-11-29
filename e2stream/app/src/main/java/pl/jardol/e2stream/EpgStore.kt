@@ -54,7 +54,12 @@ class EpgStore(ctx: Context) {
         val tmp = File.createTempFile("epg-", ".tmp", dir)
         try {
             tmp.writeText(JSONObject().put("at", at).put("e", arr).toString())
-            if (!tmp.renameTo(target)) throw java.io.IOException("Nie można zapisać EPG kanału $ref")
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                java.nio.file.Files.move(tmp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } else if (!tmp.renameTo(target)) {
+                throw java.io.IOException("Nie można zapisać EPG kanału $ref")
+            }
         } catch (e: java.io.IOException) {
             tmp.delete()
             AppLog.i("zapis EPG kanału $ref: $e")

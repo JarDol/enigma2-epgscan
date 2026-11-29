@@ -1079,8 +1079,19 @@ class PlayerActivity : Activity() {
         now?.let { journalAdd(it.begin, it.end, it.title, it.shortDesc, it.longDesc) }
         epg.applyEit(ch, listOfNotNull(now, next), prefs.eitReplace) { changed ->
             if (!changed || playList.getOrNull(playIndex) !== ch) return@applyEit
-            now?.let { ch.now = it.title; ch.nowBegin = it.begin; ch.nowEnd = it.end }
+            val current = epg.localNow(ch.ref)
+            current?.let { event ->
+                val key = OpenWebif.key(ch.ref)
+                (panelList + ch).filter { OpenWebif.key(it.ref) == key }.forEach {
+                    it.now = event.title; it.nowBegin = event.begin; it.nowEnd = event.end
+                }
+                if (panelHist || bouquets.getOrNull(panelBouquet)?.ref == HIST_BOUQUET)
+                    historyEpgCache[key] = event
+            }
             adapter.notifyDataSetChanged()
+            if (panel.visibility == View.VISIBLE) panelList.getOrNull(list.selectedItemPosition)?.let {
+                if (OpenWebif.key(it.ref) == OpenWebif.key(ch.ref)) showInfo(it)
+            }
             if (banner.visibility == View.VISIBLE && tsChBar) showBanner(ch)
         }
     }
@@ -2502,7 +2513,8 @@ class PlayerActivity : Activity() {
             for (c in target) {
                 val k = OpenWebif.key(c.ref)
                 val m = map[k]
-                if (m == null || m.first.isBlank() || m.third <= n) epg.localNow(c.ref)?.let { local[k] = it }
+                if (epg.hasCurrentEitCorrection(c.ref) || m == null || m.first.isBlank() || m.third <= n)
+                    epg.localNow(c.ref)?.let { local[k] = it }
             }
             runOnUiThread {
                 if (history) for (c in target) {

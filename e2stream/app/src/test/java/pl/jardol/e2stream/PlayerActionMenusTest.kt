@@ -130,6 +130,28 @@ class PlayerActionMenusTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    @Test fun eitChangeRefreshesSelectedHistoryChannelAndDetails() {
+        prefs.eitReplace = true
+        val selected = Channel(main.num, main.name, main.ref)
+        val start = System.currentTimeMillis() / 1000 - 120
+        val base = EpgEvent(1, start, 3600, "Program", "Opis", "", main.ref, main.name)
+        EpgStore(activity).write(main.ref, listOf(base))
+        set("panelHist", true)
+        set("panelList", listOf(selected))
+        call("refreshPanel", 0)
+        get<View>("panel").visibility = View.VISIBLE
+        set("eitChannel", main)
+        set("eitPending", EitEvent(1, start + 30, 3600, "Program", "EIT", "") to null)
+        get<Runnable>("eitApply").run()
+        drain()
+        drain()
+        assertEquals(start + 30, selected.nowBegin)
+        assertEquals("Program", selected.now)
+        assertEquals("Opis", get<TextView>("infoDesc").text.toString())
+        assertTrue(get<TextView>("infoTitle").text.toString().contains("Program"))
+        assertEquals(0, get<ListView>("list").selectedItemPosition)
+    }
+
     private fun activePairing(): AndroidRemotePairingSession {
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
         return AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts).also {

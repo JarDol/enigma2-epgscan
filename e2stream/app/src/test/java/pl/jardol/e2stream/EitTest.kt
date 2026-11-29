@@ -151,6 +151,54 @@ class EitMergeTest {
         assertEquals("Sport - transmisja", ch[0].second.title)
     }
 
+    class EitEpgTest {
+        private fun event(begin: Long = 1000, duration: Long = 1800, title: String = "Narciarstwo",
+                          description: String = "") =
+            EpgEvent(1, begin, duration, title, description, "", "channel", "Kanał")
+
+        @Test fun timingCorrectionPreservesLongerReceiverDetails() {
+            val base = event(title = "Narciarstwo: Puchar Świata", description = "Szczegółowy opis")
+            val eit = event(begin = 1060, duration = 1920, description = "Krótki opis")
+            val corrected = EitEpg.reconcile(listOf(base), listOf(eit), true).single()
+            assertEquals(1060, corrected.begin)
+            assertEquals(2980, corrected.end)
+            assertEquals(base.title, corrected.title)
+            assertEquals(base.shortDesc, corrected.shortDesc)
+            assertEquals(eit, EitEpg.alternative(corrected, listOf(eit), 1100))
+            assertEquals(base, EitEpg.reconcile(listOf(base), listOf(eit), false).single())
+        }
+
+        @Test fun differentProgrammeWithoutTimingDriftIsOfferedSeparately() {
+            val base = event(title = "Wiadomości")
+            val eit = event(title = "Sport")
+            assertEquals(listOf(base), EitEpg.reconcile(listOf(base), listOf(eit), true))
+            assertEquals(eit, EitEpg.alternative(base, listOf(eit), 1500))
+        }
+
+        @Test fun differentProgrammeWithTimingDriftStillReplacesOldEvent() {
+            val base = event(title = "Wiadomości")
+            val eit = event(begin = 1300, title = "Sport")
+            assertEquals(listOf(eit), EitEpg.reconcile(listOf(base), listOf(eit), true))
+            assertEquals(listOf(base), EitEpg.reconcile(listOf(base), listOf(eit), false))
+        }
+
+        @Test fun alternativeRequiresLiveOverlappingAndDifferentData() {
+            val base = event(description = "Opis")
+            assertNull(EitEpg.alternative(base, emptyList(), 1100))
+            assertNull(EitEpg.alternative(base, listOf(base.copy(title = " NARCIARSTWO ")), 1100))
+            assertNotNull(EitEpg.alternative(base, listOf(base.copy(shortDesc = "Inny opis")), 1100))
+            assertNotNull(EitEpg.alternative(base, listOf(base.copy(duration = 1900)), 1100))
+            assertNull(EitEpg.alternative(base, listOf(base), 2800))
+            assertNull(EitEpg.alternative(base, listOf(event(begin = 2800)), 1100))
+        }
+
+        @Test fun missingReceiverDataFallsBackToEit() {
+            val eit = event()
+            assertEquals(listOf(eit), EitEpg.reconcile(emptyList(), listOf(eit), false))
+            assertNull(EitEpg.alternative(eit, listOf(eit), 1100))
+        }
+    }
+
     @Test
     fun identicalEventsAreNotReportedAsChanges() {
         val base = listOf(ev(1, 0, 30, "Teleexpress"), ev(2, 1800, 30, "Pogoda"))

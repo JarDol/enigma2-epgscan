@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ListView
+import android.widget.TextView
 import java.net.ServerSocket
 import java.net.SocketException
 import java.util.concurrent.Executors
@@ -193,6 +194,91 @@ class EpgSearchActionsTest {
         assertSame(recording.parent, pip.parent)
         clickButton(activity.getString(R.string.pip_add_channel))
         assertTrue(clicked)
+    }
+
+    @Test fun eitButtonFollowsWatchAndReturnsToOriginalEvent() {
+        epg.eitOnly = true
+        val channel = Channel(1, "Kanał", ref)
+        val start = System.currentTimeMillis() / 1000 - 60
+        val base = EpgEvent(1, start, 3600, "Narciarstwo: Puchar Świata", "Pełny opis", "", ref, channel.name)
+        EpgStore(activity).write(ref, listOf(base))
+        epg.applyEit(channel, listOf(EitEvent(2, start, 3600, "Narciarstwo", "Opis EIT", "")), false) {}
+        drain()
+        epg.showCurrentEvent(channel)
+        drain()
+        val original = TvDialog.top()!!
+        val root = original.window!!.decorView
+        assertEquals(activity.getString(R.string.epg_switch_channel),
+            root.findViewWithTag<Button>("chip_0").text.toString())
+        assertEquals(activity.getString(R.string.epg_eit),
+            root.findViewWithTag<Button>("chip_1").text.toString())
+        assertEquals(activity.getString(R.string.epg_record_receiver),
+            root.findViewWithTag<Button>("chip_2").text.toString())
+        clickButton(activity.getString(R.string.epg_eit))
+        val preview = TvDialog.top()!!
+        assertNotSame(original, preview)
+        assertTrue(original.isShowing)
+        fun containsText(view: View, text: String): Boolean =
+            (view is TextView && view.text.toString() == text) ||
+                (view is ViewGroup && (0 until view.childCount).any { containsText(view.getChildAt(it), text) })
+        assertTrue(containsText(preview.window!!.decorView, "Narciarstwo"))
+        assertTrue(containsText(preview.window!!.decorView, "Opis EIT"))
+        preview.cancel()
+        assertTrue(original.isShowing)
+        assertSame(original, TvDialog.top())
+    }
+
+    @Test fun eitButtonIsHiddenForIdenticalDataAndOtherChannels() {
+        epg.eitOnly = true
+        val channel = Channel(1, "Kanał", ref)
+        val start = System.currentTimeMillis() / 1000 - 60
+        val event = EpgEvent(1, start, 3600, "Program", "Opis", "", ref, channel.name)
+        epg.applyEit(channel, listOf(EitEvent(1, start, 3600, "Program", "Opis", "")), false) {}
+        drain()
+        epg.showEvent(event, channel)
+        var root = TvDialog.top()!!.window!!.decorView
+        assertEquals(activity.getString(R.string.epg_record_receiver),
+            root.findViewWithTag<Button>("chip_1").text.toString())
+        TvDialog.top()!!.dismiss()
+        val other = Channel(2, "Inny", "1:0:1:FFF:456:789:0:0:0:0:")
+        epg.showEvent(event.copy(sref = other.ref), other)
+        root = TvDialog.top()!!.window!!.decorView
+        assertEquals(activity.getString(R.string.epg_record_receiver),
+            root.findViewWithTag<Button>("chip_1").text.toString())
+    }
+
+    @Test fun eitTimingCorrectionKeepsDetailsAfterReceiverImport() {
+        epg.eitOnly = true
+        val channel = Channel(1, "Kanał", ref)
+        val start = System.currentTimeMillis() / 1000 - 120
+        val base = EpgEvent(1, start, 3600, "Narciarstwo: Puchar", "Opis", "", ref, channel.name)
+        val store = EpgStore(activity)
+        store.write(ref, listOf(base))
+        val eit = EitEvent(2, start + 30, 3600, "Narciarstwo", "Krótko", "")
+        var changed = false
+        epg.applyEit(channel, listOf(eit), true) { changed = it }
+        drain()
+        assertTrue(changed)
+        assertEquals(base.copy(begin = eit.begin), store.read(ref)!!.second.single())
+        val imported = base.copy(title = "Narciarstwo: nowe informacje", shortDesc = "Nowy opis")
+        store.write(ref, listOf(imported))
+        epg.clearMemory()
+        assertEquals(imported.copy(begin = eit.begin), epg.localNow(ref))
+    }
+
+    @Test fun eitDescriptionChangeRefreshesAndMissingEpgUsesEit() {
+        epg.eitOnly = true
+        val channel = Channel(1, "Kanał", "1:0:1:FFC:456:789:0:0:0:0:")
+        val start = System.currentTimeMillis() / 1000 - 60
+        val event = EitEvent(1, start, 3600, "Program", "Opis", "")
+        epg.applyEit(channel, listOf(event), false) {}
+        drain()
+        assertEquals("Program", epg.localNow(channel.ref)?.title)
+        var changed = false
+        epg.applyEit(channel, listOf(event.copy(shortDesc = "Nowy opis")), false) { changed = it }
+        drain()
+        assertTrue(changed)
+        assertEquals("Nowy opis", epg.localNow(channel.ref)?.shortDesc)
     }
 
     @Test fun removingScheduledSwitchFromSearchClosesResults() {

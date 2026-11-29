@@ -46,17 +46,30 @@ class EpgUi(
     private fun d(sec: Long) = day.format(Date(sec * 1000))
 
     /** Audycje z EIT strumienia (teraz/następne) — nakładane na EPG kanału, aż się skończą. */
-    private val eitOverlay = HashMap<String, List<EpgEvent>>()
+    private data class EitSnapshot(val events: List<EpgEvent>, val correctTimes: Boolean)
+    private val eitOverlay = HashMap<String, EitSnapshot>()
 
     private fun withEit(ref: String, ev: List<EpgEvent>): List<EpgEvent> {
         val k = OpenWebif.key(ref)
-        val extra = synchronized(cache) {
-            val list = eitOverlay[k] ?: return ev
-            val live = list.filter { it.end > now() }
+        val snapshot = synchronized(cache) {
+            val saved = eitOverlay[k] ?: return ev
+            val live = saved.events.filter { it.end > now() }
             if (live.isEmpty()) { eitOverlay.remove(k); return ev }
-            live
+            saved.copy(events = live)
         }
-        return EitMerge.merge(ev, extra, { it.begin }, { it.end }, { it.id })
+        return EitEpg.reconcile(ev, snapshot.events, snapshot.correctTimes)
+    }
+
+    private fun eitAlternative(ref: String, event: EpgEvent): EpgEvent? =
+        synchronized(cache) { eitOverlay[OpenWebif.key(ref)]?.events?.toList() }
+            ?.let { EitEpg.alternative(event, it, now()) }
+
+    fun hasCurrentEitCorrection(ref: String): Boolean {
+        val n = now()
+        return synchronized(cache) {
+            val saved = eitOverlay[OpenWebif.key(ref)]
+            saved?.correctTimes == true && saved.events.any { it.begin <= n && it.end > n }
+        }
     }
 
     /**
@@ -67,24 +80,33 @@ class EpgUi(
         if (events.isEmpty()) return
         io.execute {
             val eit = events.map { EpgEvent(it.id, it.begin, it.duration, it.title, it.shortDesc, it.longDesc, ch.ref, ch.name) }
-            val base = try { loadRaw(ch.ref) } catch (_: Exception) { emptyList() }
+            val base = try {
+                loadRaw(ch.ref)
+            } catch (e: Exception) {
+                AppLog.i("EIT: odczyt EPG kanału ${ch.name}: $e")
+                store.read(ch.ref)?.second ?: emptyList()
+            }
             val diff = EitMerge.changes(base, eit, { it.begin }, { it.end }, { it.title })
-            synchronized(cache) { eitOverlay[OpenWebif.key(ch.ref)] = eit }
+            val key = OpenWebif.key(ch.ref)
+            val snapshot = EitSnapshot(eit, persist)
+            val previous = synchronized(cache) { eitOverlay.put(key, snapshot) }
             val f = SimpleDateFormat("HH:mm", Locale.US)      // wątek tła - własny format (SimpleDateFormat nie jest bezpieczny wątkowo)
             fun t(sec: Long) = f.format(Date(sec * 1000))
             for ((old, new) in diff) {
                 AppLog.i("EIT: ${ch.name} – " + if (old == null) "nowa audycja ${new.title} ${t(new.begin)}–${t(new.end)}"
                     else "zmiana: ${old.title} ${t(old.begin)}–${t(old.end)} → ${new.title} ${t(new.begin)}–${t(new.end)}")
             }
-            if (persist && diff.isNotEmpty()) {
+            val corrected = EitEpg.reconcile(base, eit, correctTimes = true)
+            if (persist && corrected != base) {
                 try {
                     val at = store.read(ch.ref)?.first ?: System.currentTimeMillis()
-                    store.write(ch.ref, EitMerge.merge(base, eit, { it.begin }, { it.end }, { it.id }), at)
+                    store.write(ch.ref, corrected, at)
+                    synchronized(cache) { cache[key] = System.currentTimeMillis() to corrected }
                 } catch (e: Exception) {
                     AppLog.i("EIT: zapis EPG kanału ${ch.name}: $e")
                 }
             }
-            a.runOnUiThread { done(diff.isNotEmpty()) }
+            a.runOnUiThread { done(previous != snapshot || (persist && corrected != base)) }
         }
     }
 
@@ -218,6 +240,16 @@ class EpgUi(
                                 returnToSchedule ?: {},
                             )
                         }
+                    }
+                }
+            }
+            eitAlternative(ref, ev)?.let { alternative ->
+                btns += TvDialog.Btn(a.getString(R.string.epg_eit), false) {
+                    TvDialog.panel(a, a.getString(R.string.epg_eit), a.getString(R.string.epg_hint_actions),
+                        listOf(TvDialog.Btn(a.getString(R.string.epg_close))), widthFrac = 0.8f,
+                        focusChip = true, timeoutSec = Prefs(a).actionDialogSec) { ctx, _ ->
+                        EventCard.content(ctx, alternative, ref, name,
+                            EventCard.body(alternative).ifEmpty { a.getString(R.string.epg_no_description) })
                     }
                 }
             }
