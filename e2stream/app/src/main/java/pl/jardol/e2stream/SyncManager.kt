@@ -39,6 +39,8 @@ object SyncManager {
         "channelListSec", "epgEventSec", "confirmDialogSec", "epgChannelSec", "epgMultiSec", "infoDialogSec", "hideInfoDialogs", "resumeLast",
         "startBouquet", "startChannel", "startChannelName", "autoUpdate", "updateMode", "keyMap", "keyMapNoBanner", "keyMapBanner",
         "epgDaily", "epgFetch", "epgHour", "epgDays", "epgUpdateMode", "picons", "missingPiconLogo", "piconDir", "showStats",
+        "fastStart", "keepFrame", "avShiftMs", "bufPlay", "bgCount", "bgBufMin", "bgFullMsg", "bgStatusMsg",
+        "pipEnabled", "pipFrameMs", "pipPos", "eitStream", "eitReplace", "eitOnly", "wakeZapMonitorSeconds",
     )
 
     /**
@@ -50,7 +52,12 @@ object SyncManager {
         "uiListFont", "uiListIcon", "uiEpgFont", "uiBannerFont", "uiBannerIcon",
         "bufferMs", "rebufferMs", "cushionSlow", "afrMode", "stallSec", "dropRestart", "watchdog",
         "showStats", "saveTs", "tsRingMb", "tsFtp", "tsWriteBatchBytes", "preferAc3", "blockOnDisconnect", "appLanguage", "discoverySubnet",
+        "keyMap", "keyMapNoBanner", "keyMapBanner", "fastStart", "keepFrame", "avShiftMs", "bufPlay", "bgCount",
+        "bgBufMin", "bgFullMsg", "bgStatusMsg", "pipEnabled", "pipFrameMs", "pipPos", "eitStream", "eitReplace",
+        "eitOnly", "wakeZapMonitorSeconds",
     )
+
+    private val REMOTE_KEYS = setOf("keyMap", "keyMapNoBanner", "keyMapBanner")
 
     /** Ustawienia usunięte z aplikacji — znikają z kopii na dekoderze przy najbliższej synchronizacji. */
     private val REMOVED = setOf("exoFps")
@@ -182,7 +189,10 @@ object SyncManager {
             is Long -> e.putInt(k, v.toInt())
             is Double -> e.putInt(k, v.toInt())
             is String -> e.putString(k, v)
-            is JSONArray -> e.putStringSet(k, (0 until v.length()).map { v.optString(it) }.toSet())
+            is JSONArray -> {
+                e.putStringSet(k, (0 until v.length()).map { v.optString(it) }.toSet())
+                if (k == "quickMenuVisible") e.putStringSet("quickMenuKnown", QuickMenu.configurable.map { it.id }.toSet())
+            }
         }
     }
 
@@ -375,6 +385,9 @@ object SyncManager {
         val data: JSONObject, val backup: JSONObject?,
     )
 
+    fun isOwnProfile(profile: Profile): Boolean =
+        profile.file == "device-${deviceId()}.json" || profile.file == "device-${legacyDeviceId()}.json"
+
     fun profiles(prefs: Prefs): List<Profile> {
         val out = ArrayList<Profile>()
         if (prefs.pluginOk) {
@@ -408,7 +421,7 @@ object SyncManager {
         val defaults = SettingsBackup.values(Prefs(app))
         p.backup?.let { backup ->
             for (k in backup.keys()) {
-                if (k == "host") continue
+                if (k == "host" || k in REMOTE_KEYS && !isOwnProfile(p)) continue
                 val expected = defaults[k] ?: continue
                 val value = backup.opt(k)
                 val valid = when (expected) {
@@ -425,6 +438,7 @@ object SyncManager {
         }
         for (k in p.data.keys()) {
             if (!isDeviceKey(k)) continue
+            if (k in REMOTE_KEYS && !isOwnProfile(p)) continue
             if (p.backup?.has(k) == true) continue
             put(ed, k, p.data.optJSONObject(k)?.opt("v")); n++
         }

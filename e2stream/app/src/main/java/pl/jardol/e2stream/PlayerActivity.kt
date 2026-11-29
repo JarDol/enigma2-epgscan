@@ -581,6 +581,7 @@ class PlayerActivity : Activity() {
         SyncManager.onSettingsApplied = {
             if (!isFinishing) {
                 AppLog.i("synchronizacja: zastosowano ustawienia z dekodera — przeładowanie")
+                ZapWakeAlarms.sync(this)
                 if (!recreateForLanguage()) {
                     releasePlayer()
                     settingsVersion = -1
@@ -5353,13 +5354,18 @@ class PlayerActivity : Activity() {
         acts += getString(R.string.message_play) to { pickRecording(r) }
         if (LocalRecordings.isLocal(r.path)) {
             val dir = LocalRecordings.dirOf(r.path)
-            if (BuildConfig.BETA)
-                acts += getString(R.string.share_recording_action) to { shareLocalRecording(r) }
+            acts += getString(R.string.share_recording_action) to { shareLocalRecording(r) }
             if (RecordingExtract.available(dir).isNotEmpty())
                 acts += getString(R.string.player_rec_extract) to { showExtractPrograms(r) }
             if (!LocalRecordings.isSingleFile(dir))
                 acts += getString(R.string.player_localrec_convert) to { exportLocalRecording(r, convert = true) }
             acts += getString(R.string.player_localrec_export) to { exportLocalRecording(r, convert = false) }
+        } else {
+            acts += getString(R.string.share_recording_action) to {
+                val url = api.fileUrl(r.path)
+                LinkDialog.show(this, getString(R.string.share_title),
+                    getString(R.string.share_decoder_recording_warning, url), url) {}
+            }
         }
 
         acts += getString(R.string.message_delete) to { confirmDeleteRecording(r) }

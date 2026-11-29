@@ -103,11 +103,77 @@ class SettingsBackupTest {
         }
         edit.putString("host", "selected").commit()
 
-        SyncManager.restore(SyncManager.Profile("device.json", "TV", "TV", 0, JSONObject(), saved))
+        SyncManager.restore(SyncManager.Profile("device-${SyncManager.deviceId()}.json", "TV", "TV", 0, JSONObject(), saved))
         val restored = SettingsBackup.values(prefs)
         for ((key, value) in expected) {
             assertEquals(key, if (key == "host") "selected" else value, restored[key])
         }
+    }
+
+    @Test
+    fun missingOptionsAreBackedUpAndRestoredWithNonDefaultValues() {
+        prefs.fastStart = false
+        prefs.keepFrame = false
+        prefs.avShiftMs = 250
+        prefs.bufPlay = true
+        prefs.bgCount = 3
+        prefs.bgBufMin = 20
+        prefs.bgFullMsg = false
+        prefs.bgStatusMsg = true
+        prefs.pipEnabled = true
+        prefs.pipFrameMs = 3000
+        prefs.pipPos = 2
+        prefs.eitStream = true
+        prefs.eitReplace = false
+        prefs.eitOnly = true
+        prefs.wakeZapMonitorSeconds = 120
+        prefs.setTimeshiftStorage("/storage/usb", "USB disk")
+        val keys = listOf("fastStart", "keepFrame", "avShiftMs", "bufPlay", "bgCount", "bgBufMin",
+            "bgFullMsg", "bgStatusMsg", "pipEnabled", "pipFrameMs", "pipPos", "eitStream", "eitReplace",
+            "eitOnly", "wakeZapMonitorSeconds", "tsStorageName")
+        val expected = SettingsBackup.values(prefs).filterKeys { it in keys }
+        assertEquals(keys.size, expected.size)
+        val saved = JSONObject(expected)
+        context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit().clear().commit()
+        SyncManager.restore(SyncManager.Profile("other.json", "TV", "TV", 0, JSONObject(), saved))
+        assertEquals(expected, SettingsBackup.values(prefs).filterKeys { it in keys })
+    }
+
+    @Test
+    fun remoteKeyMapsRestoreOnlyForOwnDeviceIncludingLegacyProfiles() {
+        val names = listOf("keyMap", "keyMapBanner", "keyMapNoBanner")
+        val saved = JSONObject().put("keyMap", "1=MENU").put("keyMapBanner", "2=AUDIO")
+            .put("keyMapNoBanner", "3=STATS")
+        val data = JSONObject().put("keyMap", JSONObject().put("v", "9=MENU").put("t", 1))
+            .put("keyMapBanner", JSONObject().put("v", "9=AUDIO").put("t", 1))
+            .put("keyMapNoBanner", JSONObject().put("v", "9=STATS").put("t", 1))
+        prefs.keyMap = "local"
+        prefs.keyMapBanner = "local"
+        prefs.keyMapNoBanner = "local"
+        SyncManager.restore(SyncManager.Profile("device-other.json", "TV", "TV", 0, data, saved))
+        assertEquals(listOf("local", "local", "local"), names.map { SettingsBackup.values(prefs)[it] })
+        SyncManager.restore(SyncManager.Profile("device-other.json", "TV", "TV", 0, data, null))
+        assertEquals(listOf("local", "local", "local"), names.map { SettingsBackup.values(prefs)[it] })
+        SyncManager.restore(SyncManager.Profile("device-${SyncManager.deviceId()}.json", "TV", "TV", 0, data, saved))
+        assertEquals(listOf("1=MENU", "2=AUDIO", "3=STATS"), names.map { SettingsBackup.values(prefs)[it] })
+        SyncManager.restore(SyncManager.Profile("device-${SyncManager.legacyDeviceId()}.json", "TV", "TV", 0, data, null))
+        assertEquals(listOf("9=MENU", "9=AUDIO", "9=STATS"), names.map { SettingsBackup.values(prefs)[it] })
+    }
+
+    @Test
+    fun hiddenQuickMenuEntriesStayHiddenOnFreshRestore() {
+        val saved = JSONObject().put("quickMenuVisible", JSONArray(listOf("audio")))
+        SyncManager.restore(SyncManager.Profile("device-other.json", "TV", "TV", 0, JSONObject(), saved))
+        assertEquals(setOf("audio"), prefs.quickMenuVisible)
+    }
+
+    @Test
+    fun downloadableBackupIncludesChannelAudioButNotCache() {
+        context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit()
+            .putString("audio_channel", "42|pol|aac").putString("pmts_channel", "cache").commit()
+        val data = SettingsBackup.audioData(context)
+        assertEquals("42|pol|aac", data.getJSONObject("audio_channel").getString("v"))
+        assertEquals(false, data.has("pmts_channel"))
     }
 
     @Test

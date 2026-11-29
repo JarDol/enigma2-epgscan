@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ListView
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -272,6 +273,31 @@ class PlayerActionMenusTest {
         (0 until lv.adapter.count).map { (lv.adapter.getItem(it) as TvDialog.Item).title }
     }
     private fun pick(index: Int) = list().let { it.performItemClick(it.adapter.getView(index, null, it), index, it.adapter.getItemId(index)) }
+
+    @Test fun decoderRecordingDownloadShowsDirectCredentialFreeLink() {
+        prefs.host = "192.168.1.50"
+        prefs.httpPort = 8080
+        prefs.user = "example-user"
+        prefs.pass = "example-password"
+        val recording = Recording("/media/hdd/movie/Film ą.ts", "Film", "", "", "", 0, 60, 188, false)
+        call("showRecordingActions", recording)
+        pick(labels().indexOf(activity.getString(R.string.share_recording_action)))
+        val image = TvDialog.top()!!.window!!.decorView.findViewWithTag<ImageView>("link_qr")
+        val url = java.net.URL(image.contentDescription.toString())
+        assertEquals("192.168.1.50", url.host)
+        assertEquals(8080, url.port)
+        assertEquals("/file", url.path)
+        assertEquals(recording.path, java.net.URLDecoder.decode(url.query.substringAfter("file="), "UTF-8"))
+        assertNull(url.userInfo)
+        assertFalse(url.toString().contains(prefs.pass))
+    }
+
+    @Test fun localRecordingDownloadIsAvailableInTheMenu() {
+        val recording = Recording("local:missing", "Film", "", "", "", 0, 60, 188, false)
+        call("showRecordingActions", recording)
+        assertTrue(labels().contains(activity.getString(R.string.share_recording_action)))
+    }
+
     private fun chips(): List<String> = (0..10).mapNotNull {
         TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_$it")?.text?.toString()
     }

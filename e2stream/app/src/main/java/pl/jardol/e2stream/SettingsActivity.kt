@@ -390,7 +390,7 @@ class SettingsActivity : Activity() {
             )
             else -> listOfNotNull(
         Item.Toggle(getString(R.string.setting_on_screen_statistics), { p.showStats }, { p.showStats = it }),
-        if (BuildConfig.BETA) Item.Action(getString(R.string.share_settings_action)) { shareDiagnostics() } else null,
+        Item.Action(getString(R.string.share_settings_action)) { shareDiagnostics() },
                 if (p.pluginOk) null else Item.Action(getString(R.string.setting_without_epg_scan_sending_to_the_receiver_requires_ftp),
                     { getString(R.string.settings_set_decoder) }) { openSection("Dekoder Enigma2") },
         Item.Action(getString(R.string.setting_send_log_to_receiver), { "${p.ftpDir}/${Tools.logName(p)}" }) { Tools.uploadLog(this, p, true) { toast(it) } },
@@ -740,6 +740,7 @@ class SettingsActivity : Activity() {
             backup.put(key, if (value is Set<*>) org.json.JSONArray(value) else value)
         }
         val data = org.json.JSONObject().put("device", org.json.JSONObject().put("backup", backup))
+            .put("data", SettingsBackup.audioData(this))
             .toString(2).toByteArray(Charsets.UTF_8)
         val log = try { AppLog.snapshot(markClean = false) } catch (e: java.io.IOException) {
             AppLog.i("local share: cannot read log (${e.javaClass.simpleName})")
@@ -1835,7 +1836,7 @@ class SettingsActivity : Activity() {
                     toast(getString(R.string.receiver_profiles_error, error?.message ?: error.toString()))
                     return@runOnUiThread
                 }
-                val others = result.getOrThrow().filter { (!it.file.contains(SyncManager.deviceId()) && !it.file.contains(SyncManager.legacyDeviceId())) }
+                val others = result.getOrThrow().filterNot { SyncManager.isOwnProfile(it) }
                 if (others.isEmpty()) { toast(getString(R.string.message_no_other_device_profiles_on_the_receiver)); return@runOnUiThread }
                 val fmt = SimpleDateFormat("dd.MM HH:mm", Locale.forLanguageTag(AppLanguage.selected(this)))
                 TvDialog.list(this, getString(R.string.message_import_settings_from_device),

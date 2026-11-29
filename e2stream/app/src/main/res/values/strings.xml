@@ -17,6 +17,7 @@
     <string name="share_title">Pobieranie w sieci lokalnej</string>
     <string name="share_warning">Otwórz adres lub zeskanuj kod telefonem w tej samej sieci:\n%1$s\n\nDostęp jest tymczasowy. Połączenie HTTP nie jest szyfrowane — używaj tylko zaufanej sieci. Kopia ustawień może zawierać hasła i PIN; logi mogą zawierać dane prywatne.</string>
     <string name="share_recording_warning">Otwórz adres lub zeskanuj kod telefonem w tej samej sieci:\n%1$s\n\nDostęp jest tymczasowy. Połączenie HTTP nie jest szyfrowane — używaj tylko zaufanej sieci. Pozostaw to okno otwarte podczas pobierania.</string>
+    <string name="share_decoder_recording_warning">Otwórz adres lub zeskanuj kod telefonem w tej samej sieci:\n%1$s\n\nNagranie jest pobierane bezpośrednio z dekodera. Połączenie HTTP nie jest szyfrowane — używaj tylko zaufanej sieci. Jeśli OpenWebif wymaga logowania, podaj dane w przeglądarce.</string>
     <string name="share_failed">Nie udało się uruchomić udostępniania w sieci lokalnej.</string>
     <string name="share_expired">Udostępnianie zostało zakończone.</string>
     <string name="app_name">E2Stream</string>
