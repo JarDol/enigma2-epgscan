@@ -333,7 +333,9 @@ class PlayerActivity : Activity() {
             override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 panelList.getOrNull(pos)?.let { showInfo(it) }
             }
-            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {
+                if (panelList.isEmpty()) clearPanelInfo()
+            }
         }
         numEntry = findViewById(R.id.numEntry)
         stats = findViewById(R.id.stats)
@@ -2428,6 +2430,7 @@ class PlayerActivity : Activity() {
             else (if (panelPip) getString(R.string.pip_pick_title) + ":   " else "") + "◀  ${bn?.name ?: ""}$sub  ▶"
         adapter.notifyDataSetChanged()
         if (panelList.isNotEmpty()) list.setSelection(sel.coerceIn(0, panelList.size - 1))
+        else clearPanelInfo()
     }
 
     private fun panelBouquetStep(d: Int) {
@@ -5985,6 +5988,12 @@ class PlayerActivity : Activity() {
         val n = System.currentTimeMillis() / 1000
         if (e.duration <= 0) return 0
         return (((n - e.begin) * 1000) / e.duration).toInt().coerceIn(0, 1000)
+    }
+
+    private fun clearPanelInfo() {
+        infoTitle.text = ""
+        infoTitle.visibility = View.GONE
+        infoDesc.text = ""
     }
 
     /** Dolna część listy kanałów: bieżąca audycja zaznaczonego kanału. */

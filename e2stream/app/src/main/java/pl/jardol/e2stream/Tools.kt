@@ -356,19 +356,28 @@ object Tools {
         ) { selected -> askUpdate(a, choices[selected], current, msg) }
     }
 
+    private var updateInProgress = false
+
     private fun downloadAndInstall(a: Activity, info: Updater.Info, msg: (String) -> Unit, manual: Boolean = false) {
+        if (updateInProgress) {
+            msg(a.getString(R.string.update_already_downloading))
+            return
+        }
+        updateInProgress = true
         if (manual) beforeManualUpdate?.let { stop ->
             AppLog.i("aktualizacja ręczna: zatrzymuję odtwarzanie i bufory")
             try { stop() } catch (e: Exception) { AppLog.i("aktualizacja: błąd zatrzymania odtwarzania $e") }
         }
         AppLog.i("aktualizacja: pobieram ${info.url}")
+        val indicator = UpdateProgress(a)
         Thread {
             try {
-                var last = -1
                 val apk = Updater.download(a, info) { pct ->
-                    if (pct / 10 != last) { last = pct / 10; ui.post { msg(a.getString(R.string.update_downloading, pct)) } }
+                    ui.post { indicator.update(pct) }
                 }
                 ui.post {
+                    updateInProgress = false
+                    indicator.close()
                     Thread {
                         try {
                             val started = Updater.install(a, apk)
@@ -381,7 +390,11 @@ object Tools {
                 }
             } catch (e: Exception) {
                 AppLog.i("aktualizacja: błąd pobierania $e")
-                ui.post { msg(a.getString(R.string.update_download_error, e.message)) }
+                ui.post {
+                    updateInProgress = false
+                    indicator.close()
+                    if (!a.isFinishing && !a.isDestroyed) msg(a.getString(R.string.update_download_error, e.message))
+                }
             }
         }.start()
     }

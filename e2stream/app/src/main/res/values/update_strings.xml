@@ -11,6 +11,8 @@
     <string name="update_newer">nowsza</string>
     <string name="update_older">starsza</string>
     <string name="update_downloading">Pobieranie %1$d%%</string>
+    <string name="update_downloading_unknown">Pobieranie…</string>
+    <string name="update_already_downloading">Aktualizacja jest już pobierana</string>
     <string name="update_allow_install">Zezwól E2Stream na instalowanie aplikacji i spróbuj ponownie</string>
     <string name="update_install_error">Błąd instalacji: %1$s</string>
     <string name="update_download_error">Błąd pobierania: %1$s</string>

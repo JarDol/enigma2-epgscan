@@ -11,6 +11,8 @@
     <string name="update_newer">newer</string>
     <string name="update_older">older</string>
     <string name="update_downloading">Downloading %1$d%%</string>
+    <string name="update_downloading_unknown">Downloading…</string>
+    <string name="update_already_downloading">An update is already downloading</string>
     <string name="update_allow_install">Allow E2Stream to install apps and try again</string>
     <string name="update_install_error">Installation error: %1$s</string>
     <string name="update_download_error">Download error: %1$s</string>

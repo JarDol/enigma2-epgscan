@@ -298,6 +298,27 @@ class PlayerActionMenusTest {
         assertTrue(labels().contains(activity.getString(R.string.share_recording_action)))
     }
 
+    @Test fun emptyLocalRecordingsClearThePreviousSelectionImmediatelyAndAfterLoading() {
+        set("tsBuf", null)
+        prefs.tsInternalOk = false
+        prefs.tsDir = ""
+        set("bouquets", listOf(Bouquet("Previous", "previous"), Bouquet("Local", REC_LOCAL_BOUQUET)))
+        set("playBouquet", 0)
+        set("panelBouquet", 0)
+        for (previous in listOf("Recording", "History")) {
+            get<TextView>("infoTitle").text = previous
+            get<TextView>("infoDesc").text = "Previous description"
+            call("panelBouquetStep", 1)
+            assertEquals("", get<TextView>("infoTitle").text.toString())
+            assertEquals("", get<TextView>("infoDesc").text.toString())
+            drain()
+            assertEquals(emptyList<Channel>(), get<List<Channel>>("panelList"))
+            assertEquals("", get<TextView>("infoTitle").text.toString())
+            assertEquals("", get<TextView>("infoDesc").text.toString())
+            set("panelBouquet", 0)
+        }
+    }
+
     private fun chips(): List<String> = (0..10).mapNotNull {
         TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_$it")?.text?.toString()
     }
