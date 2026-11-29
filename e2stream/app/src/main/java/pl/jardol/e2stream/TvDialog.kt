@@ -166,14 +166,17 @@ object TvDialog {
         /** Drugi rząd przycisków pod pierwszym (np. zapis bufora kanału w tle). */
         chips2: List<Btn> = emptyList(),
         wrapChips: Boolean = false,
+        screenMarginDp: Int? = null,
         content: (ctx: Context, dlg: Dialog) -> View,
     ): Dialog {
         val dlg = if (timeoutSec > 0) TimedDialog(a, timeoutSec) { onTimeout?.invoke() } else Dialog(a, R.style.TvDialog)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val ctx = dlg.context
         val dm = a.resources.displayMetrics
+        val margin = screenMarginDp?.let { (it * dm.density + 0.5f).toInt() * 2 }
+        val maxHeight = margin?.let { (dm.heightPixels - it).coerceAtLeast(1) } ?: (dm.heightPixels * maxH).toInt()
 
-        val root = CappedColumn(ctx, (dm.heightPixels * maxH).toInt())
+        val root = CappedColumn(ctx, maxHeight)
         root.background = GradientDrawable().apply {
             setColor(0xF2161B20.toInt()); cornerRadius = dp(ctx, 10).toFloat()
         }
@@ -259,7 +262,8 @@ object TvDialog {
         dlg.setOnDismissListener { open -= dlg }
         dlg.setOnKeyListener { _, _, e -> if (e.action == KeyEvent.ACTION_DOWN) onInput?.invoke(); false }
         dlg.show()
-        dlg.window?.setLayout((dm.widthPixels * widthFrac).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        val width = margin?.let { (dm.widthPixels - it).coerceAtLeast(1) } ?: (dm.widthPixels * widthFrac).toInt()
+        dlg.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
         if (top) dlg.window?.let { w ->
             // u góry ekranu — klawiatura ekranowa (dół ekranu) nie zasłania pola ani przycisków
             val lp = w.attributes

@@ -196,6 +196,79 @@ class EpgSearchActionsTest {
         assertTrue(clicked)
     }
 
+    @Test
+    @Config(qualifiers = "pl-w960dp-h540dp-land-tvdpi")
+    fun eventDialogUsesLargerAreaAndWrapsActionsWhenNeeded() {
+        val channel = Channel(1, "Kanał", ref)
+        val start = System.currentTimeMillis() / 1000 - 60
+        val event = EpgEvent(1, start, 3600, "Program", "Opis ".repeat(1000), "", ref, channel.name)
+        epg.applyEit(channel, listOf(EitEvent(2, start, 3600, "Inny program", "EIT", "")), false) {}
+        drain()
+        val extras = listOf(R.string.player_bgrec_menu, R.string.epg_audio, R.string.epg_subtitles, R.string.epg_pip)
+            .map { TvDialog.Btn(activity.getString(it)) }
+        epg.showEvent(event, channel, extraBtns = extras)
+        val dialog = TvDialog.top()!!
+        val window = dialog.window!!
+        val metrics = activity.resources.displayMetrics
+        val margin = (24 * metrics.density + 0.5f).toInt() * 2
+        assertEquals(metrics.widthPixels - margin, window.attributes.width)
+        val first = window.decorView.findViewWithTag<Button>("chip_0")
+        val bar = first.parent as ViewGroup
+        val root = bar.parent as View
+        val buttons = (0 until bar.childCount).map { bar.getChildAt(it) as Button }
+        assertEquals(7, buttons.size)
+
+        fun layout(width: Int) {
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST))
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        }
+        layout(window.attributes.width)
+        assertTrue(root.height <= metrics.heightPixels - margin)
+        assertEquals(1, buttons.map { it.top }.distinct().size)
+        layout((500 * metrics.density).toInt())
+        assertTrue(buttons.map { it.top }.distinct().size > 1)
+        assertTrue(buttons.all { it.left >= 0 && it.right <= bar.width && it.bottom <= bar.height })
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w960dp-h540dp-land-tvdpi")
+    fun channelAndMultiEpgUseLargerAreaWithoutChangingSearch() {
+        epg.eitOnly = true
+        val channel = Channel(1, "Kanał", ref)
+        val start = System.currentTimeMillis() / 1000 - 60
+        EpgStore(activity).write(ref, (0 until 30).map {
+            EpgEvent(it, start + it * 3600, 3600, "Program $it", "", "", ref, channel.name)
+        })
+        val metrics = activity.resources.displayMetrics
+        fun assertDialogSize(expectedWidth: Int, expectedHeight: Int) {
+            val window = TvDialog.top()!!.window!!
+            assertEquals(expectedWidth, window.attributes.width)
+            val list = findList(window.decorView)!!
+            val root = list.parent as View
+            root.measure(View.MeasureSpec.makeMeasureSpec(window.attributes.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST))
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+            assertTrue(root.height <= expectedHeight)
+            assertTrue(list.adapter.count > 0)
+        }
+
+        epg.showChannelEpg(channel)
+        drain()
+        val margin = (24 * metrics.density + 0.5f).toInt() * 2
+        assertDialogSize(metrics.widthPixels - margin, metrics.heightPixels - margin)
+        TvDialog.dismissAll()
+        val bouquet = Bouquet("Bukiet", "bouquet")
+        EpgUi::class.java.declaredMethods.single { it.name == "openMulti" }
+            .apply { isAccessible = true }.invoke(epg, listOf(channel), bouquet, listOf(bouquet))
+        assertDialogSize(metrics.widthPixels - margin, metrics.heightPixels - margin)
+        TvDialog.dismissAll()
+        EpgUi::class.java.getDeclaredMethod("search", String::class.java)
+            .apply { isAccessible = true }.invoke(epg, "Test")
+        drain()
+        assertDialogSize((metrics.widthPixels * 0.85f).toInt(), (metrics.heightPixels * 0.9f).toInt())
+    }
+
     @Test fun eitButtonFollowsWatchAndReturnsToOriginalEvent() {
         epg.eitOnly = true
         val channel = Channel(1, "Kanał", ref)

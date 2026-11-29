@@ -186,10 +186,10 @@ class EpgUi(
         }
     }
 
-    private fun bigList(title: String, adapter: RowAdapter, hint: String = a.getString(R.string.epg_hint_list), timeoutSec: Int = 0, wrap: Boolean = false, pageKeys: Boolean = false,
+    private fun bigList(title: String, adapter: RowAdapter, hint: String = a.getString(R.string.epg_hint_list), timeoutSec: Int = 0, wrap: Boolean = false, pageKeys: Boolean = false, screenMarginDp: Int? = null,
                         onLongPick: ((Int) -> Boolean)? = null,
                         onPick: (Int) -> Unit): android.app.Dialog =
-        TvDialog.panel(a, title, hint, widthFrac = 0.85f, maxH = 0.9f, timeoutSec = timeoutSec) { ctx, _ ->
+        TvDialog.panel(a, title, hint, widthFrac = 0.85f, maxH = 0.9f, timeoutSec = timeoutSec, screenMarginDp = screenMarginDp) { ctx, _ ->
             android.widget.ListView(ctx).apply {
                 this.adapter = adapter
                 selector = ctx.getDrawable(R.drawable.list_selector)
@@ -303,7 +303,7 @@ class EpgUi(
         }
         if (btns.isEmpty()) btns += TvDialog.Btn(a.getString(R.string.epg_close))      // WSTECZ też zamyka
         // nagłówek jak wiersz listy kanałów (ikona, kanał, tytuł, czas, postęp), niżej opis, akcje na dole
-        TvDialog.panel(a, null, a.getString(R.string.epg_hint_actions), btns, widthFrac = 0.8f,
+        TvDialog.panel(a, null, a.getString(R.string.epg_hint_actions), btns, screenMarginDp = 24,
             onBack = returnToSchedule, focusChip = true, timeoutSec = Prefs(a).actionDialogSec,
             onTimeout = returnToSchedule, chips2 = extraBtns, wrapChips = true) { ctx, _ ->
             EventCard.content(ctx, ev, ref, name, EventCard.body(ev).ifEmpty { a.getString(R.string.epg_no_description) })
@@ -467,6 +467,7 @@ class EpgUi(
                     timeoutSec = Prefs(a).epgChannelSec,
                     wrap = true,
                     pageKeys = true,
+                    screenMarginDp = 24,
                     onLongPick = { showChannelEpgActions(ch); true },
                 ) { w -> showEvent(rows[w].ev!!, ch) }
             }
@@ -579,7 +580,7 @@ class EpgUi(
         multiDialog?.dismiss()
         val dlg = TvDialog.panel(a, title(),
             a.getString(R.string.epg_hint_multi),
-            widthFrac = 0.85f, maxH = 0.9f, timeoutSec = Prefs(a).epgMultiSec, hintBelowTitle = true) { ctx, _ ->
+            screenMarginDp = 24, timeoutSec = Prefs(a).epgMultiSec, hintBelowTitle = true) { ctx, _ ->
             ListView(ctx).apply {
                 this.adapter = adapter
                 selector = ctx.getDrawable(R.drawable.list_selector)

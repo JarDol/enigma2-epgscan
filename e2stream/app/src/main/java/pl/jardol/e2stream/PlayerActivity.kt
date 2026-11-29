@@ -6321,7 +6321,7 @@ class PlayerActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { panelBouquetStep(1); return true }
                 KeyEvent.KEYCODE_BACK -> { backExit.reset(); hidePanel(); return true }
                 KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU -> {
-                    panelList.getOrNull(list.selectedItemPosition)?.let { epg.showChannelEpg(it) }
+                    panelList.getOrNull(list.selectedItemPosition)?.let { showChannelEpg(it) }
                     return true
                 }
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
@@ -6455,7 +6455,7 @@ class PlayerActivity : Activity() {
             Act.CHANNEL_LIST -> showPanel()
             Act.HISTORY_LIST -> showHistory()
             Act.EPG_EVENT -> showCurrentEvent()
-            Act.EPG_CHANNEL -> epg.showChannelEpg()
+            Act.EPG_CHANNEL -> showChannelEpg()
             Act.MULTI_EPG -> epg.showMultiEpg()
             Act.EPG_SEARCH -> epg.showSearch()
             Act.AUDIO -> showAudioDialog()
@@ -6774,7 +6774,7 @@ class PlayerActivity : Activity() {
         }
         val actions = mapOf<String, () -> Unit>(
             "event" to { showCurrentEvent() },
-            "channel_epg" to { epg.showChannelEpg() },
+            "channel_epg" to { showChannelEpg() },
             "multi_epg" to { epg.showMultiEpg() },
             "search" to { epg.showSearch() },
             "audio" to { showAudioDialog() },
@@ -6870,6 +6870,15 @@ class PlayerActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- dźwięk
+
+    private fun showChannelEpg(ch: Channel? = playList.getOrNull(playIndex)) {
+        if (ch == null) return
+        if (tsChBar) {
+            ui.removeCallbacks(hideBanner)
+            hideBanner.run()
+        }
+        epg.showChannelEpg(ch)
+    }
 
     private fun showCurrentEvent() {
         val current = playList.getOrNull(playIndex) ?: return

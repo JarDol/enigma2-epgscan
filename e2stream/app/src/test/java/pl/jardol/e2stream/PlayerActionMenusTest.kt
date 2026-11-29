@@ -198,6 +198,25 @@ class PlayerActionMenusTest {
         assertEquals(4, channelList.selectedItemPosition)
     }
 
+    @Test fun openingChannelEpgImmediatelyHidesChannelBanner() {
+        val banner = get<View>("banner")
+        call("showBanner", main)
+        assertEquals(View.VISIBLE, banner.visibility)
+        call("doAct", Act.EPG_CHANNEL, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(View.GONE, banner.visibility)
+        assertFalse(get<Boolean>("tsChBar"))
+        drain()
+        assertEquals(View.GONE, banner.visibility)
+    }
+
+    @Test fun openingChannelEpgDoesNotHideTimeshiftControls() {
+        val banner = get<View>("banner")
+        banner.visibility = View.VISIBLE
+        set("tsChBar", false)
+        call("showChannelEpg", main)
+        assertEquals(View.VISIBLE, banner.visibility)
+    }
+
     private fun activePairing(): AndroidRemotePairingSession {
         val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
         return AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts).also {
