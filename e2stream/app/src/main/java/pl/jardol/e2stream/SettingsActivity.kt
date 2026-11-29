@@ -377,6 +377,9 @@ class SettingsActivity : Activity() {
             }
         },
         Item.Action(getString(R.string.setting_check_for_updates), { getString(R.string.settings_version, Tools.appVersion(this)) }) { Tools.checkUpdate(this, true) { toast(it) } },
+        Item.Action(getString(R.string.update_variant), { Tools.variantLabel(this) }) {
+            Tools.chooseVariant(this) { toast(it) }
+        },
         Item.Action(getString(R.string.setting_update_mode), { updateModeLabel(p.updateMode) }) {
             val o = Prefs.UPDATE_MODES
             TvDialog.single(this, getString(R.string.setting_update_mode), o.map { updateModeLabel(it) }, o.indexOf(p.updateMode).coerceAtLeast(0)) { w ->
@@ -1562,8 +1565,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun chooseEngine() {
-        val ids = arrayOf("exo", "vlc")
-        val opts = arrayOf(getString(R.string.engine_exo), getString(R.string.engine_vlc))
+        val ids = if (BuildConfig.HAS_VLC) arrayOf("exo", "vlc") else arrayOf("exo")
+        val opts = if (BuildConfig.HAS_VLC) arrayOf(getString(R.string.engine_exo), getString(R.string.engine_vlc)) else arrayOf(getString(R.string.engine_exo))
         TvDialog.single(this, getString(R.string.message_playback_engine_on_this_device), opts.toList(), ids.indexOf(p.engine)) { w ->
             p.engine = ids[w]; markChanged("silnik = ${ids[w]}")
             items = buildItems(); refresh()

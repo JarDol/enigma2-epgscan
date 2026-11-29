@@ -301,6 +301,47 @@ object Tools {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
     } catch (e: Exception) { "" }
 
+    fun variantLabel(ctx: Context): String = ctx.getString(when (Updater.Variant.installed()) {
+        Updater.Variant.EXO -> R.string.update_variant_exo
+        Updater.Variant.VLC32 -> R.string.update_variant_vlc32
+        Updater.Variant.VLC64 -> R.string.update_variant_vlc64
+        Updater.Variant.UNIVERSAL -> R.string.update_variant_universal
+    })
+
+    fun chooseVariant(a: Activity, msg: (String) -> Unit) {
+        val installed = Updater.Variant.installed()
+        val vlc = Updater.Variant.vlcForAbis(android.os.Build.SUPPORTED_ABIS.toList())
+        val labels = listOf(a.getString(R.string.update_variant_exo), a.getString(R.string.update_variant_vlc))
+        TvDialog.single(a, a.getString(R.string.update_variant), labels,
+            if (installed == Updater.Variant.EXO) 0 else 1) { selected ->
+            val target = if (selected == 0) Updater.Variant.EXO else vlc
+            if (target == null) {
+                msg(a.getString(R.string.update_variant_unsupported))
+                return@single
+            }
+            if (target == installed) return@single
+            msg(a.getString(R.string.update_checking))
+            Thread {
+                val versions = try { Updater.releases("beta", target) } catch (e: Exception) {
+                    AppLog.i("aktualizacja: nie można znaleźć wariantu $target: $e")
+                    ui.post { if (!a.isFinishing && !a.isDestroyed) msg(a.getString(R.string.update_check_failed)) }
+                    return@Thread
+                }
+                ui.post {
+                    if (a.isFinishing || a.isDestroyed) return@post
+                    val current = appVersion(a)
+                    val info = versions.firstOrNull { it.version == current }
+                    if (info == null) msg(a.getString(R.string.update_variant_unavailable, current))
+                    else TvDialog.confirm(a, a.getString(R.string.update_variant),
+                        a.getString(R.string.update_variant_confirm, labels[selected], current),
+                        listOf(TvDialog.Btn(a.getString(R.string.update_install)) {
+                            downloadAndInstall(a, info, msg, manual = true)
+                        }))
+                }
+            }.start()
+        }
+    }
+
     fun checkUpdate(a: Activity, manual: Boolean, msg: (String) -> Unit) {
         if (manual) msg(a.getString(R.string.update_checking))
         Thread {

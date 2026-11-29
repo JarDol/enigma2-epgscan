@@ -22,4 +22,13 @@
     <string name="update_install">Zainstaluj</string>
     <string name="update_not_now">Nie teraz</string>
     <string name="update_channel_stable">Stabilny</string>
+    <string name="update_variant">Wariant aplikacji</string>
+    <string name="update_variant_exo">Tylko ExoPlayer</string>
+    <string name="update_variant_vlc">ExoPlayer + VLC</string>
+    <string name="update_variant_vlc32">ExoPlayer + VLC (32-bit)</string>
+    <string name="update_variant_vlc64">ExoPlayer + VLC (64-bit)</string>
+    <string name="update_variant_universal">ExoPlayer + VLC (uniwersalny)</string>
+    <string name="update_variant_unsupported">Brak wersji VLC dla architektury tego urządzenia</string>
+    <string name="update_variant_unavailable">Nie znaleziono wybranego wariantu wersji %1$s</string>
+    <string name="update_variant_confirm">Zainstalować wariant %1$s wersji %2$s? Android poprosi o potwierdzenie instalacji.</string>
 </resources>

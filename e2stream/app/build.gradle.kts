@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val apkVariant = providers.gradleProperty("apkVariant").orElse("universal").get()
+require(apkVariant in setOf("exo", "vlc32", "vlc64", "universal")) { "Unknown APK variant: $apkVariant" }
+
 android {
     namespace = "pl.jardol.e2stream"
     compileSdk = 36
@@ -11,14 +14,23 @@ android {
         applicationId = "pl.jardol.e2stream"
         minSdk = 23
         targetSdk = 35
-        versionCode = 305
-        versionName = "0.18.109-beta.2"
+        versionCode = 306
+        versionName = "0.18.109-beta.3"
         buildConfigField("boolean", "WAKE_DIAGNOSTICS", versionName!!.contains("-beta.").toString())
         // opcje testowe (np. Test EIT) tylko w betach
         buildConfigField("boolean", "BETA", versionName!!.contains("-beta.").toString())
+        buildConfigField("String", "APK_VARIANT", "\"$apkVariant\"")
+        buildConfigField("boolean", "HAS_VLC", (apkVariant != "exo").toString())
         resValue("bool", "sleep_accessibility_test_enabled", "false")
-        // biblioteki natywne VLC tylko dla ARM (telewizory i przystawki) - mniejszy plik APK
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        when (apkVariant) {
+            "vlc32" -> ndk { abiFilters += "armeabi-v7a" }
+            "vlc64" -> ndk { abiFilters += "arm64-v8a" }
+            "universal" -> ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        }
+    }
+
+    if (apkVariant == "exo") {
+        packaging.jniLibs.excludes += setOf("**/libvlc.so", "**/libvlcjni.so", "**/libc++_shared.so")
     }
 
     buildFeatures {

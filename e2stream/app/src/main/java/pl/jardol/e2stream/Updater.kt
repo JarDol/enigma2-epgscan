@@ -20,8 +20,28 @@ object Updater {
     data class Info(val version: String, val url: String, val name: String, val prerelease: Boolean)
     internal data class Asset(val name: String, val url: String)
     internal data class Release(val tag: String, val prerelease: Boolean, val draft: Boolean, val assets: List<Asset>)
+    enum class Variant(val suffix: String) {
+        EXO("exo"), VLC32("vlc32"), VLC64("vlc64"), UNIVERSAL("");
 
-    fun releases(channel: String = "stable"): List<Info> {
+        companion object {
+            fun installed(): Variant = when (BuildConfig.APK_VARIANT) {
+                "exo" -> EXO
+                "vlc32" -> VLC32
+                "vlc64" -> VLC64
+                else -> UNIVERSAL
+            }
+
+            fun vlcForAbis(abis: List<String>): Variant? = abis.firstNotNullOfOrNull {
+                when (it) {
+                    "arm64-v8a" -> VLC64
+                    "armeabi-v7a" -> VLC32
+                    else -> null
+                }
+            }
+        }
+    }
+
+    fun releases(channel: String = "stable", variant: Variant = Variant.installed()): List<Info> {
         val c = URL(API).openConnection() as HttpURLConnection
         c.connectTimeout = 6000
         c.readTimeout = 10000
@@ -29,7 +49,7 @@ object Updater {
         c.setRequestProperty("User-Agent", "E2Stream")
         try {
             if (c.responseCode != 200) throw IOException("GitHub HTTP ${c.responseCode}")
-            return parseReleases(c.inputStream.bufferedReader().use { it.readText() }, channel)
+            return parseReleases(c.inputStream.bufferedReader().use { it.readText() }, channel, variant)
         } finally {
             c.disconnect()
         }
@@ -41,7 +61,7 @@ object Updater {
      */
     fun latest(channel: String = "stable"): Info? = releases(channel).firstOrNull()
 
-    internal fun parseReleases(json: String, channel: String): List<Info> {
+    internal fun parseReleases(json: String, channel: String, variant: Variant = Variant.installed()): List<Info> {
         val arr = JSONArray(json)
         val releases = ArrayList<Release>()
         for (r in 0 until arr.length()) {
@@ -59,16 +79,16 @@ object Updater {
                 parsedAssets,
             )
         }
-        return selectReleases(releases, channel)
+        return selectReleases(releases, channel, variant)
     }
 
-    internal fun selectReleases(releases: List<Release>, channel: String): List<Info> {
+    internal fun selectReleases(releases: List<Release>, channel: String, variant: Variant = Variant.UNIVERSAL): List<Info> {
         return releases.mapNotNull { release ->
             if (release.draft || (release.prerelease && channel != "beta") || !release.tag.startsWith("e2stream-")) return@mapNotNull null
             val version = release.tag.removePrefix("e2stream-").removePrefix("v")
-            val apk = release.assets.firstOrNull {
-                it.name == "e2stream-$version.apk" && it.url.isNotBlank()
-            } ?: return@mapNotNull null
+            val suffix = if (variant == Variant.UNIVERSAL) "" else "-${variant.suffix}"
+            val apk = release.assets.firstOrNull { it.name == "e2stream-$version$suffix.apk" && it.url.isNotBlank() }
+                ?: return@mapNotNull null
             Info(version, apk.url, apk.name, release.prerelease)
         }.distinctBy { it.version }.sortedWith { a, b -> compareVersions(b.version, a.version) }
     }

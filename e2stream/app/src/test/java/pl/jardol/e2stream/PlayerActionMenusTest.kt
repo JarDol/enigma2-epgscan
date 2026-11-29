@@ -319,6 +319,53 @@ class PlayerActionMenusTest {
         }
     }
 
+    @Test fun localRecordingsShowCachedListThenRefreshAndKeepSelection() {
+        val root = File(RuntimeEnvironment.getApplication().cacheDir, "recordings-cache-${System.nanoTime()}")
+        val ts = File(root, "timeshift").apply { mkdirs() }
+        val base = LocalRecordings.base(ts).apply { mkdirs() }
+        fun recording(name: String, begin: Long): File = File(base, name).apply {
+            mkdirs()
+            File(this, "part-00001.ts").writeBytes(byteArrayOf(1))
+            LocalRecordings.writeMeta(this, JSONObject().put("title", name).put("begin", begin))
+        }
+        val old = recording("Old", 20)
+        val selected = recording("Selected", 10)
+        val localBuffer = TimeshiftBuffer(ts, 5).also { buffers += it }
+        try {
+            set("tsBuf", localBuffer)
+            set("bouquets", listOf(Bouquet("Previous", "previous"), Bouquet("Local", REC_LOCAL_BOUQUET)))
+            set("playBouquet", 0)
+            set("panelBouquet", 0)
+            call("panelBouquetStep", 1)
+            drain()
+            assertEquals(listOf("Old", "Selected"), get<List<Channel>>("panelList").map { it.name })
+            set("recLastPath", LocalRecordings.PREFIX + old.absolutePath)
+            set("panelBouquet", 0)
+            old.deleteRecursively()
+            recording("New", 30)
+            val blocked = CountDownLatch(1)
+            val started = CountDownLatch(1)
+            get<ExecutorService>("io").execute { started.countDown(); blocked.await(10, TimeUnit.SECONDS) }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            call("panelBouquetStep", 1)
+            assertEquals(listOf("Old", "Selected"), get<List<Channel>>("panelList").map { it.name })
+            get<ListView>("list").setSelection(1)
+            shadowOf(Looper.getMainLooper()).idle()
+            blocked.countDown()
+            drain()
+            assertEquals(listOf("New", "Selected"), get<List<Channel>>("panelList").map { it.name })
+            assertEquals(1, get<ListView>("list").selectedItemPosition)
+        } finally {
+            localBuffer.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun unavailableVlcPreferenceDoesNotActivateVlcInExoBuild() {
+        prefs.engine = "vlc"
+        assertEquals(if (BuildConfig.HAS_VLC) "vlc" else "exo", prefs.engine)
+    }
+
     private fun chips(): List<String> = (0..10).mapNotNull {
         TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_$it")?.text?.toString()
     }

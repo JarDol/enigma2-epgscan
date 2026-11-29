@@ -199,6 +199,8 @@ class PlayerActivity : Activity() {
 
     private var panelBouquet = 0
     private var panelList: List<Channel> = emptyList()
+    private var localPanelCache: Pair<String, List<Channel>>? = null
+    private var panelLoadGeneration = 0
     private val adapter = ChannelAdapter()
 
     private var currentUrl: String? = null
@@ -2435,6 +2437,7 @@ class PlayerActivity : Activity() {
 
     private fun panelBouquetStep(d: Int) {
         if (bouquets.isEmpty() || panelHist) return
+        val generation = ++panelLoadGeneration
         var b = ((panelBouquet + d) % bouquets.size + bouquets.size) % bouquets.size
         // wybór kanału do PiP — bukiety nagrań pomijane
         if (panelPip) {
@@ -2448,13 +2451,19 @@ class PlayerActivity : Activity() {
             loadPanelEpg()
             return
         }
-        panelList = emptyList()
-        refreshPanel(0)
         val bq = bouquets[b]
+        val localRoot = if (bq.ref == REC_LOCAL_BOUQUET) localBase()?.absolutePath else null
+        panelList = if (localRoot != null && localPanelCache?.first == localRoot) {
+            localPanelCache!!.second.filter { it.rec?.let { r -> LocalRecordings.dirOf(r.path) !in activeRecordingDirs } == true }
+        } else emptyList()
+        val cachedSelection = panelList.indexOfFirst { it.rec?.path == recLastPath }.coerceAtLeast(0)
+        refreshPanel(cachedSelection)
+        if (bq.ref == REC_LOCAL_BOUQUET) panelList.getOrNull(cachedSelection)?.let { showInfo(it) }
         io.execute {
             val result = try { channelsOf(bq) to null } catch (e: Exception) { null to e }
             runOnUiThread {
-                if (panelBouquet == b) {
+                if (!panelHist && panelBouquet == b && panelLoadGeneration == generation &&
+                    (bq.ref != REC_LOCAL_BOUQUET || localBase()?.absolutePath == localRoot)) {
                     val ch = result.first
                     val error = result.second
                     if (error != null) {
@@ -2464,11 +2473,14 @@ class PlayerActivity : Activity() {
                             else getString(R.string.player_bouquet_failed, bq.name, error.message))
                         return@runOnUiThread
                     }
+                    val selectedPath = panelList.getOrNull(list.selectedItemPosition)?.rec?.path
                     panelList = ch.orEmpty()
+                    if (bq.ref == REC_LOCAL_BOUQUET && localRoot != null) localPanelCache = localRoot to panelList
                     if (panelList.isEmpty() && !isRecRef(bq.ref)) showMessage(getString(R.string.player_bouquet_empty, bq.name))
                     // nagrania: zaznaczone ostatnio oglądane
-                    val sel = if (isRecRef(bq.ref)) panelList.indexOfFirst { it.rec?.path == recLastPath }.coerceAtLeast(0) else 0
+                    val sel = if (isRecRef(bq.ref)) panelList.indexOfFirst { it.rec?.path == (selectedPath ?: recLastPath) }.coerceAtLeast(0) else 0
                     refreshPanel(sel)
+                    if (bq.ref == REC_LOCAL_BOUQUET) panelList.getOrNull(sel)?.let { showInfo(it) }
                     loadPanelEpg()
                 }
             }
@@ -5550,6 +5562,7 @@ class PlayerActivity : Activity() {
             } else try { api.movieDelete(r.sref) } catch (e: Exception) { false to (e.message ?: e.toString()) }
             runOnUiThread {
                 if (result.first) {
+                    if (LocalRecordings.isLocal(r.path)) localPanelCache = null
                     recPos.edit().remove(recPosKey(r)).apply()
                     reloadRecordings()
                     showMessage("${getString(R.string.player_recording_removed)}\n${r.title}")
@@ -5561,14 +5574,18 @@ class PlayerActivity : Activity() {
     private fun reloadRecordings() {
         val bqIndex = panelBouquet
         if (!isRecRef(bouquets.getOrNull(bqIndex)?.ref)) return
+        val generation = ++panelLoadGeneration
+        val localRoot = if (bouquets[bqIndex].ref == REC_LOCAL_BOUQUET) localBase()?.absolutePath else null
         io.execute {
             val channels = try { channelsOf(bouquets[bqIndex]) } catch (e: Exception) {
                 runOnUiThread { showMessage(getString(R.string.player_recording_error, e.message ?: e.toString())) }
                 return@execute
             }
             runOnUiThread {
-                if (panelBouquet == bqIndex && panel.visibility == View.VISIBLE) {
+                if (panelBouquet == bqIndex && panelLoadGeneration == generation && panel.visibility == View.VISIBLE &&
+                    (bouquets[bqIndex].ref != REC_LOCAL_BOUQUET || localBase()?.absolutePath == localRoot)) {
                     panelList = channels
+                    if (localRoot != null) localPanelCache = localRoot to channels
                     val selected = channels.indexOfFirst { it.rec?.path == recLastPath }.coerceAtLeast(0)
                     refreshPanel(selected)
                 }
@@ -6429,7 +6446,7 @@ class PlayerActivity : Activity() {
             Act.BOUQUET_NEXT -> bouquetFromKey(1)
             Act.BOUQUET_PREV -> bouquetFromKey(-1)
             Act.ENGINE -> pinThen {
-                val o = listOf("exo" to "ExoPlayer", "vlc" to "VLC")
+                val o = listOf("exo" to "ExoPlayer") + if (BuildConfig.HAS_VLC) listOf("vlc" to "VLC") else emptyList()
                 TvDialog.single(this, getString(R.string.setting_playback_engine), o.map { it.second }, o.indexOfFirst { it.first == prefs.engine }.coerceAtLeast(0)) { w ->
                     if (prefs.engine != o[w].first) {
                         prefs.engine = o[w].first

@@ -528,7 +528,7 @@ class Prefs(ctx: Context) {
 
     /** Silnik odtwarzania: exo (ExoPlayer) albo vlc (libVLC). */
     var engine: String
-        get() = s("engine", "exo")
+        get() = if (!BuildConfig.HAS_VLC) "exo" else s("engine", "exo")
         set(v) = putS("engine", v)
 
     /** VLC: usuwanie przeplotu: default (bez wymuszania, jak VLC), auto, off, yadif, yadif2x, linear, blend, bob, x. */
