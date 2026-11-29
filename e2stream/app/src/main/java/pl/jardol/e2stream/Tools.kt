@@ -35,13 +35,13 @@ object PinLock {
 
     /**
      * Liczy widoczne ekrany aplikacji; gdy żaden nie jest widoczny (ekran główny, inna aplikacja,
-     * wyłączony telewizor) — blokada i zamknięcie otwartych ustawień, żeby po powrocie na wierzchu
-     * był zawsze odtwarzacz. Zmiany cyklu życia trafiają do logu (diagnostyka wybudzania).
+     * wyłączony telewizor) — blokada i zamknięcie ustawień, poza trwającym parowaniem Android TV.
+     * Przy parowaniu możliwe jest ograniczone czasowo przywrócenie odblokowania.
      */
     fun watch(app: android.app.Application) {
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             var started = 0
-            val settings = mutableSetOf<Activity>()
+            val settings = mutableSetOf<SettingsActivity>()
             fun name(a: Activity) = a.javaClass.simpleName.removeSuffix("Activity").lowercase()
             override fun onActivityStarted(a: Activity) {
                 started++
@@ -64,7 +64,9 @@ object PinLock {
                 if (started == 0 && !a.isChangingConfigurations) {
                     lock()
                     TvDialog.dismissAll()
-                    for (s in settings.toList()) if (!s.isFinishing) s.finish()
+                    for (s in settings.toList()) {
+                        if (!s.isFinishing && !s.preserveForAndroidPairing()) s.finish()
+                    }
                 }
             }
             override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {
@@ -73,7 +75,7 @@ object PinLock {
             override fun onActivityResumed(a: Activity) {}
             override fun onActivityPaused(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, b: android.os.Bundle) {}
-            override fun onActivityDestroyed(a: Activity) { settings -= a }
+            override fun onActivityDestroyed(a: Activity) { if (a is SettingsActivity) settings -= a }
         })
     }
 

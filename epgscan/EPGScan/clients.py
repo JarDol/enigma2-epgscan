@@ -409,9 +409,21 @@ def _resource():
 						model = BoxInfo.getItem("displaymodel") or BoxInfo.getItem("model")
 					except Exception:
 						model = ""
+					features = ["services", "pids", "sync", "pack", "upload", "stream_eit", "rename_device",
+						"android_remote_relay"]
 					return self._json(request, {"name": "EPG Scan", "version": VERSION, "api": API,
-						"features": ["services", "pids", "sync", "pack", "upload", "stream_eit", "rename_device"], "model": model,
+						"features": features, "model": model,
 						"time": int(time.time()), "stream_eit": stream_eit()})
+				if path == "/api/remote-relay" and request.method == b"POST":
+					from .remoterelay import start as start_relay
+					try:
+						port = int(self._arg(request, "port"))
+						return self._json(request, start_relay(request.getClientIP(), port, log))
+					except (ValueError, RuntimeError) as e:
+						return self._json(request, {"error": str(e)}, 400)
+					except OSError as e:
+						log("Android TV Remote relay: %s" % type(e).__name__)
+						return self._json(request, {"error": "relay unavailable"}, 503)
 				if path == "/api/bouquets":
 					return self._json(request, {"bouquets": bouquets()})
 				if path == "/api/services":
@@ -491,6 +503,8 @@ def start():
 
 def stop():
 	global _server, _mdns_error
+	from .remoterelay import stop_all
+	stop_all()
 	try:
 		from .mdns import unpublish
 		unpublish()

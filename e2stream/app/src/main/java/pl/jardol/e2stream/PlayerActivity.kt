@@ -415,6 +415,16 @@ class PlayerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (recreateForLanguage()) return
+        val heldSession = pairingPlaybackSession
+        if (heldSession != null) {
+            if (pairingPlaybackCanContinue(heldSession)) {
+                clearPairingPlaybackHold()
+                AppState.foreground = true
+                AppLog.i("parowanie: powrót bez restartu strumienia")
+                return
+            }
+            stopPairingPlaybackHold()
+        }
         registerReceiver(tsStorageReceiver, IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
             addDataScheme("file")
         })
@@ -697,8 +707,57 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private var pairingPlaybackSession: AndroidRemotePairingSession? = null
+    private val pairingScreenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) stopPairingPlaybackHold()
+        }
+    }
+    private val pairingPlaybackWatch = object : Runnable {
+        override fun run() {
+            val session = pairingPlaybackSession ?: return
+            if (!pairingPlaybackCanContinue(session)) stopPairingPlaybackHold()
+            else ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun pairingPlaybackCanContinue(session: AndroidRemotePairingSession): Boolean =
+        AndroidRemotePairingSession.pending() === session && session.withinPairingWindow &&
+            (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+
+    private fun clearPairingPlaybackHold() {
+        if (pairingPlaybackSession == null) return
+        pairingPlaybackSession = null
+        ui.removeCallbacks(pairingPlaybackWatch)
+        unregisterReceiver(pairingScreenReceiver)
+    }
+
+    private fun stopPairingPlaybackHold() {
+        if (pairingPlaybackSession == null) return
+        clearPairingPlaybackHold()
+        AppLog.i("parowanie: kończę zachowanie strumienia w tle")
+        stopForBackground()
+    }
+
     override fun onStop() {
         super.onStop()
+        val session = AndroidRemotePairingSession.pending()
+        // The system PIN screen stops both activities; keep playback only for the bounded pairing session.
+        if (settingsOpen && session != null && pairingPlaybackCanContinue(session)) {
+            pairingPlaybackSession = session
+            registerReceiver(pairingScreenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            AppLog.i("parowanie: zachowuję strumień i bufor w tle")
+            AppState.foreground = false
+            AppState.recording = activeRecs() > 0
+            ui.post(pairingPlaybackWatch)
+            return
+        }
+        stopForBackground()
+    }
+
+    private fun stopForBackground() {
+        recordingShareSession?.stop()
+        recordingShareSession = null
         if (tsStorageReceiverRegistered) {
             unregisterReceiver(tsStorageReceiver)
             tsStorageReceiverRegistered = false
@@ -744,6 +803,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopPairingPlaybackHold()
         super.onDestroy()
         if (Tools.beforeManualUpdate === stopForUpdate) Tools.beforeManualUpdate = null
         ui.removeCallbacksAndMessages(null)
@@ -1524,7 +1584,14 @@ class PlayerActivity : Activity() {
 
     private fun connectionDialogShown() = connectionDialog?.isShowing == true
 
+    private var deferredConnectionDialog: Boolean? = null
+
     private fun showConnectionDialog(startup: Boolean) {
+        if (settingsOpen) {
+            deferredConnectionDialog = startup
+            return
+        }
+        deferredConnectionDialog = null
         if (connectionDialogShown()) {
             TvDialog.setMessage(connectionDialog, getString(R.string.player_cannot_connect, prefs.host))
             return
@@ -1551,6 +1618,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun dismissConnectionDialog() {
+        deferredConnectionDialog = null
         connectionDialog?.let { if (it.isShowing) it.dismiss() }
         connectionDialog = null
     }
@@ -2113,6 +2181,7 @@ class PlayerActivity : Activity() {
         override fun run() {
             ui.postDelayed(this, 1000)
             AppState.recording = activeRecs() > 0
+            if (networkSleepRunning) return
             val limit = sleepLimitMs()
             val now = SystemClock.elapsedRealtime()
             val activeRecordings = activeRecordings()
@@ -2157,10 +2226,74 @@ class PlayerActivity : Activity() {
     private fun sleepTimerMessage(seconds: Int) = getString(
         if (prefs.sleepDeviceOnIdle) R.string.sleep_timer_device_message else R.string.sleep_timer_message, seconds)
 
+    private var networkSleepRunning = false
+    private class SleepRecordingException : Exception()
+
     private fun sleepShutdown(forceDeviceSleep: Boolean = false) {
+        if (networkSleepRunning) return
         timedShutdown.cancel()
         ui.removeCallbacks(timedShutdownTick)
         if (!forceDeviceSleep) AppLog.i("wyłączenie po bezczynności (${prefs.sleepHours} h) — zamykam aplikację")
+        if ((forceDeviceSleep || prefs.sleepDeviceOnIdle) && prefs.sleepMethod != "admin") {
+            if (activeRecs() > 0 || activeRecordingDirs.isNotEmpty()) {
+                AppLog.i("uśpienie pominięte: trwa nagrywanie")
+                sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
+                return
+            }
+            val method = prefs.sleepMethod
+            networkSleepRunning = true
+            Thread {
+                var failure: Exception? = null
+                var alreadyOff = false
+                try {
+                    fun checkRecording() {
+                        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) throw SleepRecordingException()
+                    }
+                    val store = SleepCredentials(applicationContext)
+                    when (method) {
+                        "remote" -> {
+                            val credentials = store.android() ?: throw java.io.IOException("Android TV Remote not paired")
+                            val address = PhilipsSleepTest.deviceAddress().ifEmpty { throw java.io.IOException("No local address") }
+                            val plugin = PluginApi(prefs)
+                            alreadyOff = !AndroidTvRemoteTest(address, relay = { port -> plugin.androidRemoteRelay(port) },
+                                credentials = credentials).standby(LocalAndroidRemoteDevice(applicationContext)) { checkRecording() }
+                        }
+                        "philips" -> {
+                            val credentials = store.philips() ?: throw java.io.IOException("Philips not paired")
+                            PhilipsSleepTest.restore("127.0.0.1", credentials).standby { checkRecording() }
+                        }
+                        else -> throw IllegalStateException("Unknown sleep method")
+                    }
+                } catch (e: java.io.IOException) { failure = e
+                } catch (e: java.security.GeneralSecurityException) { failure = e
+                } catch (e: org.json.JSONException) { failure = e
+                } catch (e: IllegalArgumentException) { failure = e
+                } catch (e: IllegalStateException) { failure = e
+                } catch (e: java.security.ProviderException) { failure = e
+                } catch (e: SleepRecordingException) { failure = e
+                } catch (e: SecurityException) { failure = e }
+                ui.post {
+                    networkSleepRunning = false
+                    if (!isFinishing && !isDestroyed) {
+                        if (failure == null && (activeRecs() > 0 || activeRecordingDirs.isNotEmpty())) {
+                            AppLog.i("zamknięcie po uśpieniu pominięte: rozpoczęto nagrywanie")
+                            sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
+                        } else if (failure == null) {
+                            AppLog.i(if (alreadyOff) "uśpienie $method: urządzenie było już wyłączone"
+                                else if (method == "remote") "uśpienie $method: potwierdzone"
+                                else "uśpienie $method: polecenie wysłane")
+                            finishAndRemoveTask()
+                        } else {
+                            AppLog.i("uśpienie $method nieudane: ${failure.javaClass.simpleName}")
+                            val message = if (failure is SleepRecordingException) R.string.sleep_test_recording else R.string.sleep_network_failed
+                            Toast.makeText(this, getString(message), Toast.LENGTH_LONG).show()
+                            sleepAt = SystemClock.elapsedRealtime() + sleepLimitMs()
+                        }
+                    }
+                }
+            }.start()
+            return
+        }
         try {
             when (SleepDevice.attempt(this, forceDeviceSleep || prefs.sleepDeviceOnIdle, activeRecs() > 0 || activeRecordingDirs.isNotEmpty())) {
                 SleepDevice.Result.DISABLED -> Unit
@@ -2222,6 +2355,9 @@ class PlayerActivity : Activity() {
                 val minutes = TimedShutdown.intervals[selected - 1]
                 val admin = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
                 when {
+                    prefs.sleepMethod != "admin" && !SleepCredentials(this).has(prefs.sleepMethod) ->
+                        Toast.makeText(this, getString(R.string.sleep_pair_first), Toast.LENGTH_LONG).show()
+                    prefs.sleepMethod != "admin" -> scheduleTimedShutdown(minutes)
                     admin.isAdminActive(ComponentName(this, SleepTestAdminReceiver::class.java)) -> scheduleTimedShutdown(minutes)
                     activeRecs() > 0 || activeRecordingDirs.isNotEmpty() -> Toast.makeText(this, getString(R.string.sleep_test_recording), Toast.LENGTH_LONG).show()
                     !packageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN) ->
@@ -5217,15 +5353,49 @@ class PlayerActivity : Activity() {
         acts += getString(R.string.message_play) to { pickRecording(r) }
         if (LocalRecordings.isLocal(r.path)) {
             val dir = LocalRecordings.dirOf(r.path)
+            if (BuildConfig.BETA)
+                acts += getString(R.string.share_recording_action) to { shareLocalRecording(r) }
             if (RecordingExtract.available(dir).isNotEmpty())
                 acts += getString(R.string.player_rec_extract) to { showExtractPrograms(r) }
             if (!LocalRecordings.isSingleFile(dir))
                 acts += getString(R.string.player_localrec_convert) to { exportLocalRecording(r, convert = true) }
             acts += getString(R.string.player_localrec_export) to { exportLocalRecording(r, convert = false) }
         }
+
         acts += getString(R.string.message_delete) to { confirmDeleteRecording(r) }
         TvDialog.list(this, r.title, acts.map { TvDialog.Item(it.first) },
             hint = getString(R.string.epg_hint_actions), widthFrac = 0.45f) { selected -> acts[selected].second() }
+    }
+
+    private var recordingShareSession: LocalShareSession? = null
+
+    private fun shareLocalRecording(r: Recording) {
+        val dir = LocalRecordings.dirOf(r.path)
+        if (exportCancel != null || !activeRecordingDirs.add(dir)) {
+            showMessage(getString(R.string.player_rec_unavailable))
+            return
+        }
+        val parts = LocalRecordings.parts(dir)
+        if (parts.isEmpty() || parts.any { !it.isFile }) {
+            activeRecordingDirs.remove(dir)
+            showMessage(getString(R.string.player_rec_unavailable))
+            return
+        }
+        val entry = try { LocalShareServer.recording(LocalRecordings.exportFile(dir).name, parts) }
+        catch (e: IllegalArgumentException) {
+            activeRecordingDirs.remove(dir)
+            AppLog.i("local share: recording unavailable (${e.message})")
+            showMessage(getString(R.string.player_rec_unavailable))
+            return
+        }
+        recordingShareSession?.stop()
+        recordingShareSession = LocalShareSession.start(this, listOf(entry), R.string.share_recording_warning) {
+            activeRecordingDirs.remove(dir)
+        }
+        if (recordingShareSession == null) {
+            activeRecordingDirs.remove(dir)
+            showMessage(getString(R.string.share_failed))
+        }
     }
 
     private fun showExtractPrograms(r: Recording) {
@@ -5864,17 +6034,37 @@ class PlayerActivity : Activity() {
 
     private fun showMessage(t: String) = showMessage(t, force = false)
 
+    private val deferredPlayerMessages = LinkedHashMap<String, Boolean>()
+
     private fun showMessage(t: String, force: Boolean) {
-        ui.removeCallbacks(hideMessage)
         if (!force && !prefs.messageBar) {
-            message.visibility = View.GONE
+            if (!settingsOpen) {
+                ui.removeCallbacks(hideMessage)
+                message.visibility = View.GONE
+            }
             return
         }
+        if (settingsOpen) {
+            deferredPlayerMessages[t] = force || deferredPlayerMessages[t] == true
+            return
+        }
+        ui.removeCallbacks(hideMessage)
         message.maxWidth = (resources.displayMetrics.widthPixels * 0.7f).toInt()
         message.text = prettyMessage(t)
         message.visibility = View.VISIBLE
         messageOverDialog(message.text)
         ui.postDelayed(hideMessage, prefs.messageBarSec * 1000L)
+    }
+
+    private fun flushDeferredPlayerNotifications() {
+        if (settingsOpen || isFinishing || isDestroyed) return
+        val pending = deferredPlayerMessages.toMap()
+        deferredPlayerMessages.clear()
+        if (pending.isNotEmpty()) {
+            val text = getString(R.string.player_messages_during_settings) + "\n" + pending.keys.joinToString("\n")
+            showMessage(text, force = pending.values.any { it })
+        }
+        deferredConnectionDialog?.let { showConnectionDialog(it) }
     }
 
     /**
@@ -6339,6 +6529,7 @@ class PlayerActivity : Activity() {
             AppLog.i("wybudzanie: PlayerActivity onResume interactive=${power.isInteractive} key=${intent.getStringExtra(EXTRA_WAKE_TIMER_KEY)}")
         }
         if (recreateForLanguage()) return
+        ui.post { flushDeferredPlayerNotifications() }
         // pierwsza konfiguracja: wybrano dekoder w ustawieniach, a decyzja o kopii ustawień jeszcze nie zapadła —
         // pytanie od razu, niezależnie od tego, czy po powrocie z ustawień był pełny start (onStart)
         if (!safeMode && prefs.host.isNotBlank() && SyncManager.needsBackupDecision && !backupCheckRunning && !backupDialogOpen) {

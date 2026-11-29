@@ -709,6 +709,11 @@ Każda opcja ma opis pod listą ustawień (w EPG Scan i w SatWatch).
 | Aktualizuj teraz | OK – lista wydań z ZIP-em z wybranego kanału (także starszych); instalacja wymaga potwierdzenia |
 | Dane dla aplikacji po skanach | (tak) paczka EPG (wszystkie bukiety TV), ikon i zamian referencji po pracy z harmonogramu oraz po cyklicznym skanie satelity; *Przygotuj dane teraz* (OK) – od razu |
 | Serwer dla aplikacji E2Stream | (tak) API dla klientów streamingu w sieci lokalnej: bukiety, kanały z PID-ami z `lamedb`, synchronizacja ustawień i danych kanałów odbiorników; port (8770), token (puste = bez) |
+
+Serwer udostępnia także krótkotrwały przekaźnik Android TV Remote. Łączy wyłącznie urządzenie
+zgłaszające żądanie z jego portem 6466 lub 6467; połączenie TLS pozostaje między aplikacją a Android TV.
+Żądanie używa istniejącego tokenu API, jeśli go ustawiono; API działa przez HTTP. Przekaźnik używa tymczasowego
+portu TCP, który musi być dostępny z Android TV. Korzystaj z zaufanej sieci lokalnej.
 | Informacje o wtyczce | opis dołączony do zainstalowanej wersji, dostępny bez internetu |
 
 Włączony serwer E2Stream ogłasza `_epgscan._tcp` przez Avahi, wraz z portem API i dostępnymi portami OpenWebif

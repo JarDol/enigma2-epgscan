@@ -64,6 +64,7 @@ class PlayerActionMenusTest {
             channelSync = false
             logFtp = false
             appLanguage = "pl"
+            sleepMethod = "admin"
         }
         SyncManager.init(context)
         controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
@@ -126,6 +127,138 @@ class PlayerActionMenusTest {
     private fun drain() {
         get<ExecutorService>("io").submit {}.get(10, TimeUnit.SECONDS)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun activePairing(): AndroidRemotePairingSession {
+        val texts = PhilipsPairingServer.Texts("Test", "Show PIN", "Enter PIN", "Pair", "Retry", "Error", "Paired")
+        return AndroidRemotePairingSession("127.0.0.1", AndroidTvRemoteTest("127.0.0.1"), texts).also {
+            it.start()
+            AndroidRemotePairingSession::class.java.getDeclaredField("pinStarted")
+                .apply { isAccessible = true }.setBoolean(it, true)
+        }
+    }
+
+    @Test fun systemPairingKeepsPlaybackBufferAcrossStopAndStart() {
+        val session = activePairing()
+        val original = get<TimeshiftBuffer>("tsBuf")
+        var releases = 0
+        val player = Proxy.newProxyInstance(ExoPlayer::class.java.classLoader, arrayOf(ExoPlayer::class.java)) { _, method, _ ->
+            if (method.name == "release") releases++
+            null
+        } as ExoPlayer
+        try {
+            set("player", player)
+            set("settingsOpen", true)
+            controller.pause().stop()
+            assertSame(original, get<TimeshiftBuffer>("tsBuf"))
+            assertSame(player, get<ExoPlayer>("player"))
+            assertFalse(get<Boolean>("backgrounded"))
+            controller.restart().start()
+            assertSame(original, get<TimeshiftBuffer>("tsBuf"))
+            assertSame(player, get<ExoPlayer>("player"))
+            assertEquals(0, releases)
+            set("player", null)
+            controller.resume().visible()
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test fun pairingPlaybackStopsWhenSessionEndsInBackground() {
+        val session = activePairing()
+        try {
+            set("settingsOpen", true)
+            controller.pause().stop()
+            session.stop()
+            elapsed(1)
+            assertTrue(get<Boolean>("backgrounded"))
+            assertNull(get<TimeshiftBuffer?>("tsBuf"))
+            controller.restart().start().resume().visible()
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test fun pairingPlaybackStopsWhenPairingWindowExpires() {
+        val session = activePairing()
+        try {
+            AndroidRemotePairingSession::class.java.getDeclaredField("expiresAt")
+                .apply { isAccessible = true }.setLong(session, android.os.SystemClock.elapsedRealtime() + 1000)
+            set("settingsOpen", true)
+            controller.pause().stop()
+            elapsed(1)
+            assertTrue(get<Boolean>("backgrounded"))
+            assertNull(get<TimeshiftBuffer?>("tsBuf"))
+            controller.restart().start().resume().visible()
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test fun pairingPlaybackStopsWhenScreenTurnsOff() {
+        val session = activePairing()
+        try {
+            set("settingsOpen", true)
+            controller.pause().stop()
+            RuntimeEnvironment.getApplication().sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(get<Boolean>("backgrounded"))
+            assertNull(get<TimeshiftBuffer?>("tsBuf"))
+            controller.restart().start().resume().visible()
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test fun ordinaryBackgroundStillStopsPlayback() {
+        set("settingsOpen", true)
+        controller.pause().stop()
+        assertTrue(get<Boolean>("backgrounded"))
+        assertNull(get<TimeshiftBuffer?>("tsBuf"))
+        controller.restart().start().resume().visible()
+    }
+
+    @Test fun playerMessagesWaitUntilSettingsClose() {
+        prefs.messageBar = false
+        set("settingsOpen", true)
+        call("showMessage", "USB unavailable", true)
+        call("showMessage", "USB unavailable", true)
+        assertEquals(View.GONE, get<TextView>("message").visibility)
+        assertEquals(1, get<Map<String, Boolean>>("deferredPlayerMessages").size)
+        set("settingsOpen", false)
+        call("flushDeferredPlayerNotifications")
+        assertTrue(get<TextView>("message").text.toString().contains("USB unavailable"))
+        assertTrue(get<Map<String, Boolean>>("deferredPlayerMessages").isEmpty())
+    }
+
+    @Test fun receiverDialogWaitsForSettingsAndIsDiscardedIfConnectionReturns() {
+        set("settingsOpen", true)
+        call("showConnectionDialog", false)
+        assertNull(get<Dialog?>("connectionDialog"))
+        assertEquals(false, get<Boolean?>("deferredConnectionDialog"))
+        call("dismissConnectionDialog")
+        set("settingsOpen", false)
+        call("flushDeferredPlayerNotifications")
+        assertNull(get<Dialog?>("connectionDialog"))
+    }
+
+    @Test fun receiverDialogIsShownAfterSettingsIfStillUnavailable() {
+        set("settingsOpen", true)
+        call("showConnectionDialog", false)
+        set("settingsOpen", false)
+        call("flushDeferredPlayerNotifications")
+        assertTrue(get<Dialog>("connectionDialog").isShowing)
+    }
+
+    @Test fun deferredMessagesAreShownOnReturningFromSettings() {
+        prefs.messageBar = false
+        set("settingsOpen", true)
+        controller.pause()
+        call("showMessage", "USB unavailable", true)
+        controller.resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(get<TextView>("message").text.toString().contains("USB unavailable"))
+        assertTrue(get<Map<String, Boolean>>("deferredPlayerMessages").isEmpty())
     }
 
     private fun findList(view: View): ListView? {
@@ -224,6 +357,52 @@ class PlayerActionMenusTest {
         pick(0)
         assertEquals(0L, timer.deadline)
         assertTrue(get<Long>("sleepAt") > android.os.SystemClock.elapsedRealtime())
+    }
+
+    @Test fun networkTimedShutdownRequiresPairing() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE).edit().clear().commit()
+        for (method in listOf("remote", "philips")) {
+            prefs.sleepMethod = method
+            call("chooseTimedShutdown")
+            pick(1)
+            assertEquals(0L, get<TimedShutdown>("timedShutdown").deadline)
+        }
+    }
+
+    @Test fun pairedNetworkMethodCanScheduleTimedShutdownWithoutAdmin() {
+        val saved = RuntimeEnvironment.getApplication().getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE)
+        saved.edit().putString("remote", "saved").commit()
+        try {
+            prefs.sleepMethod = "remote"
+            call("chooseTimedShutdown")
+            pick(1)
+            assertTrue(get<TimedShutdown>("timedShutdown").deadline > 0L)
+        } finally {
+            saved.edit().clear().commit()
+        }
+    }
+
+    @Test fun networkSleepDoesNotCloseWhileRecordingOrIfUnpaired() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("sleep_credentials", Context.MODE_PRIVATE).edit().clear().commit()
+        prefs.sleepMethod = "remote"
+        prefs.sleepDeviceOnIdle = true
+        val saving = File(RuntimeEnvironment.getApplication().cacheDir, "sleep-recording")
+        val active = get<MutableSet<File>>("activeRecordingDirs")
+        active.add(saving)
+        try {
+            call("sleepShutdown", false)
+            assertFalse(activity.isFinishing)
+        } finally {
+            active.remove(saving)
+        }
+        call("sleepShutdown", false)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (get<Boolean>("networkSleepRunning") && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertFalse(get<Boolean>("networkSleepRunning"))
+        assertFalse(activity.isFinishing)
     }
 
     @Test fun idleShutdownLocksOnlyWhenEnabled() {

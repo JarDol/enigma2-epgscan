@@ -127,6 +127,16 @@ class PluginApi(private val p: Prefs) {
 
     fun devices(): JSONArray = get("/api/sync/devices").getJSONArray("devices")
 
+    internal fun androidRemoteRelay(port: Int): AndroidRemoteRelay {
+        require(port == 6466 || port == 6467)
+        val result = post("/api/remote-relay?port=$port", JSONObject())
+        val relayPort = result.optInt("port", 0)
+        val token = result.optString("token")
+        if (relayPort !in 1..65535 || !token.matches(Regex("[0-9a-f]{64}")))
+            throw IOException("Invalid EPG Scan relay response")
+        return AndroidRemoteRelay(p.host, relayPort, token)
+    }
+
     companion object {
         /** Sprawdza wtyczkę i zapamiętuje wynik w ustawieniach. */
         fun check(p: Prefs): Boolean {

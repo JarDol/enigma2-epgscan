@@ -38,7 +38,7 @@ internal object SettingsBackup {
         "epgMultiSec" to p.epgMultiSec, "infoDialogSec" to p.infoDialogSec,
         "hideInfoDialogs" to p.hideInfoDialogs, "pin" to p.pin, "pinMin" to p.pinMin,
         "autoUpdate" to p.autoUpdate, "updateMode" to p.updateMode, "sleepHours" to p.sleepHours,
-        "sleepDeviceOnIdle" to p.sleepDeviceOnIdle, "updateChannel" to p.updateChannel,
+        "sleepDeviceOnIdle" to p.sleepDeviceOnIdle, "sleepMethod" to p.sleepMethod, "updateChannel" to p.updateChannel,
         "showStats" to p.showStats, "cleanTs" to p.cleanTs, "saveTs" to p.saveTs,
         "tsRingMb" to p.tsRingMb, "logFtp" to p.logFtp, "tsFtp" to p.tsFtp,
     )

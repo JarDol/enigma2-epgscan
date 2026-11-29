@@ -11,11 +11,12 @@ android {
         applicationId = "pl.jardol.e2stream"
         minSdk = 23
         targetSdk = 35
-        versionCode = 287
-        versionName = "0.18.106"
+        versionCode = 303
+        versionName = "0.18.108"
         buildConfigField("boolean", "WAKE_DIAGNOSTICS", versionName!!.contains("-beta.").toString())
         // opcje testowe (np. Test EIT) tylko w betach
         buildConfigField("boolean", "BETA", versionName!!.contains("-beta.").toString())
+        resValue("bool", "sleep_accessibility_test_enabled", "false")
         // biblioteki natywne VLC tylko dla ARM (telewizory i przystawki) - mniejszy plik APK
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
@@ -53,6 +54,8 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Robolectric's Conscrypt shadow accesses InetAddress during TLS handshakes on Java 17.
+        unitTests.all { it.jvmArgs("--add-opens=java.base/java.net=ALL-UNNAMED") }
     }
     lint {
         abortOnError = false
@@ -64,6 +67,9 @@ android {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.protobuf:protobuf-javalite:3.25.5")
+    implementation("com.madgag.spongycastle:bcpkix-jdk15on:1.58.0.0")
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-ui:$media3")

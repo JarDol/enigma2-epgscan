@@ -6,14 +6,18 @@ import android.app.Dialog
 import android.app.admin.DevicePolicyManager
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
@@ -55,6 +59,28 @@ class SettingsActivity : Activity() {
     private var overlayPermissionAsked = false
     private var sleepTestDialog: Dialog? = null
     private var sleepTestDeadline = 0L
+    private enum class SleepTestMode { ADMIN, ACCESSIBILITY, PHILIPS, ANDROID_REMOTE }
+    private class PhilipsRecordingException : Exception()
+    private var sleepTestMode = SleepTestMode.ADMIN
+    private var philipsSleepTest: PhilipsSleepTest? = null
+    private var philipsBusy = false
+    private var philipsPairingServer: PhilipsPairingServer? = null
+    private var philipsPairingDialog: Dialog? = null
+    private var androidRemoteTest: AndroidTvRemoteTest? = null
+    private var androidRemoteSession: AndroidRemotePairingSession? = null
+    private var androidRemoteDialog: Dialog? = null
+    private var androidRemoteGeneration = 0
+    private var resumeAndroidRemotePairing = false
+    private var pairingUnlockCandidate: AndroidRemotePairingSession? = null
+    private var pairingUnlockUntil = 0L
+    private var pairingScreenReceiverRegistered = false
+    private var userLeaving = false
+    private val pairingScreenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) pairingUnlockCandidate = null
+        }
+    }
+    private var shareSession: LocalShareSession? = null
     private var sleepPermissionPending = false
     private val adapter = Adapter()
     private lateinit var items: List<Item>
@@ -240,11 +266,31 @@ class SettingsActivity : Activity() {
             }
         },
         Item.Action(getString(R.string.sleep_device_title), {
-            getString(if (!p.sleepDeviceOnIdle) R.string.sleep_device_off else if (sleepAdminActive()) R.string.sleep_device_on else R.string.sleep_test_status_permission)
+            getString(if (!p.sleepDeviceOnIdle) R.string.sleep_device_off else if (p.sleepMethod != "admin" || sleepAdminActive()) R.string.sleep_device_on else R.string.sleep_test_status_permission)
         }) { showSleepDeviceSettings() },
-        *(if (BuildConfig.BETA) arrayOf<Item>(Item.Action(getString(R.string.sleep_test_title), {
-            getString(if (sleepAdminActive()) R.string.sleep_test_status_ready else R.string.sleep_test_status_permission)
-        }) { showSleepTest() }) else emptyArray()),
+        Item.Action(getString(R.string.sleep_method_title), { sleepMethodLabel(p.sleepMethod) }) {
+            val methods = listOf("remote", "philips", "admin")
+            TvDialog.single(this, getString(R.string.sleep_method_title), methods.map { sleepMethodLabel(it) },
+                methods.indexOf(p.sleepMethod).coerceAtLeast(0)) { selected ->
+                p.sleepMethod = methods[selected]
+                if (p.sleepMethod != "admin" && p.sleepDeviceOnIdle && !SleepCredentials(this).has(p.sleepMethod)) {
+                    p.sleepDeviceOnIdle = false
+                    toast(getString(R.string.sleep_pair_first))
+                }
+                markChanged("metoda uśpienia = ${p.sleepMethod}")
+                refresh()
+            }
+        },
+        Item.Action(getString(R.string.sleep_pair_selected), {
+            if (p.sleepMethod == "admin") sleepMethodLabel("admin")
+            else getString(if (SleepCredentials(this).has(p.sleepMethod)) R.string.sleep_test_status_ready else R.string.sleep_philips_unpaired)
+        }) {
+            when (p.sleepMethod) {
+                "remote" -> showAndroidRemoteTest()
+                "philips" -> showPhilipsSleepTest()
+                else -> showSleepDeviceSettings()
+            }
+        },
         Item.Toggle(getString(R.string.setting_resume_last_channel_on_startup), { p.resumeLast }, { p.resumeLast = it }),
         Item.Action(getString(R.string.setting_switch_to_channel_on_startup), {
             if (p.resumeLast) getString(R.string.settings_start_disabled) else p.startChannelName.ifBlank { getString(R.string.settings_first_channel) }
@@ -344,6 +390,7 @@ class SettingsActivity : Activity() {
             )
             else -> listOfNotNull(
         Item.Toggle(getString(R.string.setting_on_screen_statistics), { p.showStats }, { p.showStats = it }),
+        if (BuildConfig.BETA) Item.Action(getString(R.string.share_settings_action)) { shareDiagnostics() } else null,
                 if (p.pluginOk) null else Item.Action(getString(R.string.setting_without_epg_scan_sending_to_the_receiver_requires_ftp),
                     { getString(R.string.settings_set_decoder) }) { openSection("Dekoder Enigma2") },
         Item.Action(getString(R.string.setting_send_log_to_receiver), { "${p.ftpDir}/${Tools.logName(p)}" }) { Tools.uploadLog(this, p, true) { toast(it) } },
@@ -485,7 +532,13 @@ class SettingsActivity : Activity() {
             check(index >= 0) { "Brak ustawienia timeshiftu" }
             listView.setSelection(index)
         }
+        (lastNonConfigurationInstance as? AndroidRemotePairingSession)?.let {
+            androidRemoteSession = it
+            showAndroidRemotePairing(it)
+        }
     }
+
+    override fun onRetainNonConfigurationInstance(): Any? = androidRemoteSession
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("sleepPermissionPending", sleepPermissionPending)
@@ -494,6 +547,35 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val candidate = pairingUnlockCandidate
+        pairingUnlockCandidate = null
+        if (pairingScreenReceiverRegistered) {
+            unregisterReceiver(pairingScreenReceiver)
+            pairingScreenReceiverRegistered = false
+        }
+        if (!userLeaving && candidate != null && candidate === androidRemoteSession &&
+            candidate.withinPairingWindow && SystemClock.elapsedRealtime() < pairingUnlockUntil &&
+            (getSystemService(POWER_SERVICE) as PowerManager).isInteractive) {
+            PinLock.unlock(p)
+        }
+        userLeaving = false
+        if (resumeAndroidRemotePairing) {
+            resumeAndroidRemotePairing = false
+            fun resumePairing() {
+                androidRemoteSession?.let { session ->
+                    androidRemoteDialog?.dismiss()
+                    showAndroidRemotePairing(session)
+                }
+            }
+            if (PinLock.isUnlocked(p)) resumePairing()
+            else {
+                asking = true
+                PinLock.ask(this, p, cancelable = false, onCancel = { asking = false; finish() }) {
+                    asking = false
+                    resumePairing()
+                }
+            }
+        }
         if (sleepPermissionPending) {
             sleepPermissionPending = false
             p.sleepDeviceOnIdle = sleepAdminActive()
@@ -598,20 +680,79 @@ class SettingsActivity : Activity() {
         else { pendingWakeEnable = false; toast(getString(R.string.message_without_notifications_reminders_may_not_appear_on_scree)) }
     }
 
+    override fun onUserLeaveHint() {
+        if (androidRemoteSession?.withinPairingWindow != true) {
+            userLeaving = true
+            pairingUnlockCandidate = null
+        }
+        super.onUserLeaveHint()
+    }
+
     override fun onPause() {
         super.onPause()
+        val session = androidRemoteSession
+        if (session?.keepInBackground == true) {
+            resumeAndroidRemotePairing = true
+            session.detach()
+            if (!userLeaving && PinLock.isUnlocked(p) &&
+                (getSystemService(POWER_SERVICE) as PowerManager).isInteractive) {
+                pairingUnlockCandidate = session
+                val limit = if (p.pinMin > 0) p.pinMin.toLong() * 60_000 else 180_000L
+                pairingUnlockUntil = SystemClock.elapsedRealtime() + minOf(limit, 180_000L)
+                registerReceiver(pairingScreenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+                pairingScreenReceiverRegistered = true
+            }
+        }
         cancelSleepTest()
         ui.removeCallbacks(relock)
         if (changed) { p.bump(); changed = false }
         SyncManager.syncAsync() // zmiany od razu na dekoder
     }
 
+    internal fun preserveForAndroidPairing() = androidRemoteSession?.keepInBackground == true
+
     override fun onDestroy() {
+        if (pairingScreenReceiverRegistered) {
+            unregisterReceiver(pairingScreenReceiver)
+            pairingScreenReceiverRegistered = false
+        }
+        pairingUnlockCandidate = null
+        stopPhilipsPairing()
+        if (androidRemoteSession != null &&
+            (isChangingConfigurations || androidRemoteSession?.keepInBackground == true)) {
+            androidRemoteSession?.detach()
+            androidRemoteDialog?.dismiss()
+            androidRemoteDialog = null
+        } else {
+            stopAndroidRemotePairing()
+        }
+        shareSession?.stop()
         discoveryThread?.interrupt()
         super.onDestroy()
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+
+    private fun shareDiagnostics() {
+        shareSession?.stop()
+        val backup = org.json.JSONObject()
+        for ((key, value) in SettingsBackup.values(p)) {
+            backup.put(key, if (value is Set<*>) org.json.JSONArray(value) else value)
+        }
+        val data = org.json.JSONObject().put("device", org.json.JSONObject().put("backup", backup))
+            .toString(2).toByteArray(Charsets.UTF_8)
+        val log = try { AppLog.snapshot(markClean = false) } catch (e: java.io.IOException) {
+            AppLog.i("local share: cannot read log (${e.javaClass.simpleName})")
+            toast(getString(R.string.share_failed))
+            return
+        }
+        val entries = listOf(
+            LocalShareServer.Entry("e2stream.log", log.size.toLong()) { log.inputStream() },
+            LocalShareServer.Entry("e2stream-settings.json", data.size.toLong()) { data.inputStream() },
+        )
+        shareSession = LocalShareSession.start(this, entries, R.string.share_warning)
+        if (shareSession == null) toast(getString(R.string.share_failed))
+    }
 
     private fun wakeMonitorLabel(seconds: Int) = when (seconds) {
         0 -> getString(R.string.settings_wake_monitor_off)
@@ -634,6 +775,11 @@ class SettingsActivity : Activity() {
     private fun sleepAdmin() = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
     private fun sleepAdminComponent() = ComponentName(this, SleepTestAdminReceiver::class.java)
     private fun sleepAdminActive() = sleepAdmin().isAdminActive(sleepAdminComponent())
+    private fun sleepMethodLabel(method: String) = getString(when (method) {
+        "philips" -> R.string.sleep_method_philips
+        "admin" -> R.string.sleep_method_admin
+        else -> R.string.sleep_method_remote
+    })
 
     private fun showSleepDeviceSettings() {
         val actions = mutableListOf<TvDialog.Btn>()
@@ -644,9 +790,16 @@ class SettingsActivity : Activity() {
                 refresh()
             }
         }
-        if (!p.sleepDeviceOnIdle || !sleepAdminActive()) {
+        if (!p.sleepDeviceOnIdle || (p.sleepMethod == "admin" && !sleepAdminActive())) {
             actions += TvDialog.Btn(getString(R.string.sleep_device_enable)) {
-                if (!packageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN)) {
+                if (p.sleepMethod != "admin") {
+                    if (!SleepCredentials(this).has(p.sleepMethod)) toast(getString(R.string.sleep_pair_first))
+                    else {
+                        p.sleepDeviceOnIdle = true
+                        markChanged("uśpienie po bezczynności = włączone")
+                        refresh()
+                    }
+                } else if (!packageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN)) {
                     toast(getString(R.string.sleep_test_unsupported))
                 } else if (sleepAdminActive()) {
                     p.sleepDeviceOnIdle = true
@@ -670,12 +823,13 @@ class SettingsActivity : Activity() {
         }
         if (sleepAdminActive()) actions += TvDialog.Btn(getString(R.string.sleep_test_revoke)) {
             sleepAdmin().removeActiveAdmin(sleepAdminComponent())
-            p.sleepDeviceOnIdle = false
-            markChanged("uśpienie po bezczynności = wyłączone")
+            if (p.sleepMethod == "admin") p.sleepDeviceOnIdle = false
+            markChanged("cofnięto zgodę administratora urządzenia")
             refresh()
             toast(getString(R.string.sleep_test_revoked))
         }
-        TvDialog.confirm(this, getString(R.string.sleep_device_title), getString(R.string.sleep_device_explain), actions)
+        TvDialog.confirm(this, getString(R.string.sleep_device_title),
+            getString(if (p.sleepMethod == "admin") R.string.sleep_device_explain else R.string.sleep_network_idle_explain), actions)
     }
 
     private fun showSleepTest() {
@@ -711,6 +865,226 @@ class SettingsActivity : Activity() {
         TvDialog.confirm(this, getString(R.string.sleep_test_title), getString(R.string.sleep_test_ready), actions)
     }
 
+    private fun showSleepAccessibilityTest() {
+        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) { toast(getString(R.string.sleep_test_recording)); return }
+        val actions = mutableListOf(TvDialog.Btn(getString(R.string.sleep_accessibility_settings)) {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: ActivityNotFoundException) {
+                toast(getString(R.string.sleep_test_permission_failed, e.message ?: e.toString()))
+            } catch (e: SecurityException) {
+                toast(getString(R.string.sleep_test_permission_failed, e.message ?: e.toString()))
+            }
+        })
+        if (SleepAccessibilityTestService.isConnected()) {
+            actions += TvDialog.Btn(getString(R.string.sleep_test_start)) { startSleepAccessibilityTest() }
+        }
+        TvDialog.confirm(this, getString(R.string.sleep_accessibility_title), getString(R.string.sleep_accessibility_explain), actions)
+    }
+
+    private fun showPhilipsSleepTest() {
+        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) { toast(getString(R.string.sleep_test_recording)); return }
+        if (philipsBusy) { toast(getString(R.string.sleep_philips_busy)); return }
+        val actions = mutableListOf(TvDialog.Btn(getString(R.string.sleep_philips_pair)) { startPhilipsPairing() })
+        if (philipsSleepTest != null || SleepCredentials(this).has("philips")) actions += TvDialog.Btn(getString(R.string.sleep_test_start)) {
+            if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) toast(getString(R.string.sleep_test_recording))
+            else startSleepCountdown(SleepTestMode.PHILIPS)
+        }
+        TvDialog.confirm(this, getString(R.string.sleep_philips_title), getString(R.string.sleep_philips_explain), actions)
+    }
+
+    private fun startPhilipsPairing() {
+        stopPhilipsPairing()
+        philipsSleepTest = null
+        val address = try { PhilipsSleepTest.deviceAddress() } catch (e: java.net.SocketException) {
+            AppLog.i("Philips pairing: cannot determine local address: ${e.javaClass.simpleName}")
+            ""
+        }
+        if (address.isEmpty()) { toast(getString(R.string.sleep_philips_no_network)); return }
+        val client = PhilipsSleepTest("127.0.0.1")
+        val texts = PhilipsPairingServer.Texts(
+            getString(R.string.sleep_philips_title), getString(R.string.sleep_philips_show_pin),
+            getString(R.string.sleep_philips_pin_hint), getString(R.string.sleep_philips_submit),
+            getString(R.string.sleep_philips_retry), getString(R.string.sleep_philips_failed),
+            getString(R.string.sleep_philips_paired))
+        lateinit var server: PhilipsPairingServer
+        try {
+            val target = object : PhilipsPairingServer.PairingTarget {
+                override val pinPattern = Regex("[0-9]{4,8}")
+                override val inputMode = "numeric"
+                override fun requestPin() = client.requestPin()
+                override fun confirmPin(pin: String) {
+                    client.confirmPin(pin)
+                    SleepCredentials(this@SettingsActivity).savePhilips(client.credentials())
+                }
+            }
+            server = PhilipsPairingServer(address, target, texts, onPaired = {
+                ui.post {
+                    if (philipsPairingServer === server && !isFinishing && !isDestroyed) {
+                        philipsPairingServer = null
+                        philipsPairingDialog?.dismiss()
+                        philipsPairingDialog = null
+                        philipsSleepTest = client
+                        refresh()
+                        toast(getString(R.string.sleep_philips_paired))
+                        showPhilipsSleepTest()
+                    }
+                }
+            }, onFinished = { success ->
+                if (!success) ui.post {
+                    if (philipsPairingServer === server && !isFinishing && !isDestroyed) {
+                        stopPhilipsPairing()
+                        toast(getString(R.string.sleep_philips_expired))
+                    }
+                }
+            })
+        } catch (e: java.io.IOException) {
+            AppLog.i("Philips pairing server failed: ${e.javaClass.simpleName}")
+            toast(getString(R.string.sleep_philips_no_network))
+            return
+        }
+        philipsPairingServer = server
+        philipsPairingDialog = LinkDialog.show(this, getString(R.string.sleep_philips_title),
+            getString(R.string.sleep_philips_browser_instructions, server.url),
+            server.url) { stopPhilipsPairing() }
+        server.start()
+    }
+
+    private fun stopPhilipsPairing() {
+        philipsPairingServer?.stop()
+        philipsPairingServer = null
+        philipsPairingDialog?.dismiss()
+        philipsPairingDialog = null
+    }
+
+    private fun showAndroidRemoteTest() {
+        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) { toast(getString(R.string.sleep_test_recording)); return }
+        if (philipsBusy) { toast(getString(R.string.sleep_philips_busy)); return }
+        val pending = AndroidRemotePairingSession.pending()
+        if (androidRemoteSession == null && pending != null) {
+            androidRemoteSession = pending
+            showAndroidRemotePairing(pending)
+            return
+        }
+        val actions = mutableListOf(TvDialog.Btn(getString(R.string.sleep_philips_pair)) { startAndroidRemotePairing() })
+        if (androidRemoteTest != null || SleepCredentials(this).has("remote")) actions += TvDialog.Btn(getString(R.string.sleep_test_start)) {
+            startSleepCountdown(SleepTestMode.ANDROID_REMOTE)
+        }
+        TvDialog.confirm(this, getString(R.string.sleep_remote_title), getString(R.string.sleep_remote_explain), actions)
+    }
+
+    private fun startAndroidRemotePairing() {
+        stopAndroidRemotePairing()
+        androidRemoteTest = null
+        val address = try { PhilipsSleepTest.deviceAddress() } catch (e: java.net.SocketException) {
+            AppLog.i("Android TV Remote: cannot determine local address: ${e.javaClass.simpleName}")
+            ""
+        }
+        if (address.isEmpty()) { toast(getString(R.string.sleep_philips_no_network)); return }
+        val generation = androidRemoteGeneration
+        val plugin = PluginApi(p)
+        philipsBusy = true
+        Thread {
+            val client = try {
+                AndroidTvRemoteTest(host = address, relay = { port -> plugin.androidRemoteRelay(port) })
+            } catch (e: Exception) {
+                AppLog.i("Android TV Remote certificate error: ${e.javaClass.simpleName}")
+                ui.post {
+                    if (generation == androidRemoteGeneration && !isFinishing && !isDestroyed) {
+                        philipsBusy = false
+                        toast(getString(R.string.sleep_remote_failed))
+                    }
+                }
+                return@Thread
+            }
+            ui.post {
+                if (generation != androidRemoteGeneration || isFinishing || isDestroyed) {
+                    client.close()
+                    return@post
+                }
+                philipsBusy = false
+                val texts = PhilipsPairingServer.Texts(
+                    getString(R.string.sleep_remote_title), getString(R.string.sleep_philips_show_pin),
+                    getString(R.string.sleep_remote_pin_hint), getString(R.string.sleep_philips_submit),
+                    getString(R.string.sleep_philips_retry), getString(R.string.sleep_remote_failed),
+                    getString(R.string.sleep_philips_paired))
+                val session: AndroidRemotePairingSession
+                try {
+                    val store = SleepCredentials(this)
+                    session = AndroidRemotePairingSession(address, client, texts) { store.saveAndroid(it) }
+                } catch (e: java.io.IOException) {
+                    client.close()
+                    AppLog.i("Android TV Remote pairing server failed: ${e.javaClass.simpleName}")
+                    toast(getString(R.string.sleep_remote_failed))
+                    return@post
+                }
+                androidRemoteSession = session
+                showAndroidRemotePairing(session)
+                session.start()
+            }
+        }.start()
+    }
+
+    private fun showAndroidRemotePairing(session: AndroidRemotePairingSession) {
+        androidRemoteDialog = LinkDialog.show(this, getString(R.string.sleep_remote_title),
+            getString(R.string.sleep_philips_browser_instructions, session.url), session.url) {
+            stopAndroidRemotePairing()
+        }
+        session.attach { success ->
+            if (androidRemoteSession === session && !isFinishing && !isDestroyed) {
+                androidRemoteSession = null
+                session.detach()
+                session.release()
+                androidRemoteDialog?.dismiss()
+                androidRemoteDialog = null
+                if (success) {
+                    androidRemoteTest = session.client
+                    refresh()
+                    toast(getString(R.string.sleep_philips_paired))
+                    showAndroidRemoteTest()
+                } else {
+                    toast(getString(R.string.sleep_philips_expired))
+                }
+            }
+        }
+    }
+
+    private fun stopAndroidRemotePairing() {
+        androidRemoteGeneration++
+        androidRemoteSession?.stop()
+        androidRemoteSession = null
+        androidRemoteDialog?.dismiss()
+        androidRemoteDialog = null
+    }
+
+    private fun runPhilipsOperation(operation: () -> Unit, errorRes: Int = R.string.sleep_philips_failed, onSuccess: () -> Unit) {
+        if (philipsBusy) { toast(getString(R.string.sleep_philips_busy)); return }
+        philipsBusy = true
+        Thread {
+            var failure: Exception? = null
+            try {
+                operation()
+            } catch (e: java.io.IOException) { failure = e
+            } catch (e: java.security.GeneralSecurityException) { failure = e
+            } catch (e: org.json.JSONException) { failure = e
+            } catch (e: IllegalArgumentException) { failure = e
+            } catch (e: IllegalStateException) { failure = e
+            } catch (e: java.security.ProviderException) { failure = e
+            } catch (e: PhilipsRecordingException) { failure = e
+            } catch (e: SecurityException) { failure = e }
+            ui.post {
+                philipsBusy = false
+                if (!isFinishing && !isDestroyed) {
+                    if (failure == null) onSuccess()
+                    else {
+                        AppLog.i("Network sleep test failed: ${failure.javaClass.simpleName}")
+                        toast(getString(if (failure is PhilipsRecordingException) R.string.sleep_test_recording else errorRes))
+                    }
+                }
+            }
+        }.start()
+    }
+
     private val sleepTestTick = object : Runnable {
         override fun run() {
             val dlg = sleepTestDialog?.takeIf { it.isShowing } ?: return
@@ -723,7 +1097,46 @@ class SettingsActivity : Activity() {
             sleepTestDialog = null
             dlg.dismiss()
             when {
-                AppState.recording -> toast(getString(R.string.sleep_test_recording))
+                AppState.recording || LocalRecordings.activeDirs.isNotEmpty() -> toast(getString(R.string.sleep_test_recording))
+                sleepTestMode == SleepTestMode.PHILIPS -> {
+                    runPhilipsOperation({
+                        val client = philipsSleepTest ?: SleepCredentials(this@SettingsActivity).philips()?.let {
+                            PhilipsSleepTest.restore("127.0.0.1", it)
+                        } ?: throw java.io.IOException("Philips not paired")
+                        client.standby {
+                            if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty())
+                                throw PhilipsRecordingException()
+                        }
+                    }) { AppLog.i("Philips sleep test: standby accepted") }
+                }
+                sleepTestMode == SleepTestMode.ANDROID_REMOTE -> {
+                    runPhilipsOperation({
+                        val client = androidRemoteTest ?: SleepCredentials(this@SettingsActivity).android()?.let {
+                            AndroidTvRemoteTest(PhilipsSleepTest.deviceAddress(),
+                                relay = { port -> PluginApi(p).androidRemoteRelay(port) }, credentials = it)
+                        } ?: throw java.io.IOException("Android TV Remote not paired")
+                        val sent = client.standby(LocalAndroidRemoteDevice(applicationContext)) {
+                            if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty())
+                                throw PhilipsRecordingException()
+                        }
+                        AppLog.i(if (sent) "Android TV Remote sleep test: sleep confirmed" else "Android TV Remote sleep test: device already off")
+                    }, R.string.sleep_remote_failed) {}
+                }
+                sleepTestMode == SleepTestMode.ACCESSIBILITY -> {
+                    try {
+                        when (SleepAccessibilityTestService.lockScreen()) {
+                            null -> toast(getString(R.string.sleep_accessibility_not_connected))
+                            true -> AppLog.i("test uśpienia: system przyjął akcję dostępności LOCK_SCREEN")
+                            false -> {
+                                AppLog.i("test uśpienia: system odrzucił akcję dostępności LOCK_SCREEN")
+                                toast(getString(R.string.sleep_accessibility_failed))
+                            }
+                        }
+                    } catch (e: SecurityException) {
+                        AppLog.i("test uśpienia przez dostępność: błąd $e")
+                        toast(getString(R.string.sleep_test_error, e.message ?: e.toString()))
+                    }
+                }
                 !sleepAdminActive() -> toast(getString(R.string.sleep_test_permission_missing))
                 else -> try {
                     AppLog.i("test uśpienia: wywołuję DevicePolicyManager.lockNow()")
@@ -737,11 +1150,28 @@ class SettingsActivity : Activity() {
     }
 
     private fun startSleepTest() {
-        if (AppState.recording) { toast(getString(R.string.sleep_test_recording)); return }
+        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) { toast(getString(R.string.sleep_test_recording)); return }
         if (!sleepAdminActive()) { toast(getString(R.string.sleep_test_permission_missing)); return }
+        startSleepCountdown(SleepTestMode.ADMIN)
+    }
+
+    private fun startSleepAccessibilityTest() {
+        if (AppState.recording || LocalRecordings.activeDirs.isNotEmpty()) { toast(getString(R.string.sleep_test_recording)); return }
+        if (!SleepAccessibilityTestService.isConnected()) { toast(getString(R.string.sleep_accessibility_not_connected)); return }
+        startSleepCountdown(SleepTestMode.ACCESSIBILITY)
+    }
+
+    private fun startSleepCountdown(mode: SleepTestMode) {
         cancelSleepTest()
+        sleepTestMode = mode
         sleepTestDeadline = SystemClock.elapsedRealtime() + 10_000
-        sleepTestDialog = TvDialog.confirm(this, getString(R.string.sleep_test_title),
+        val title = when (mode) {
+            SleepTestMode.ADMIN -> R.string.sleep_test_title
+            SleepTestMode.ACCESSIBILITY -> R.string.sleep_accessibility_title
+            SleepTestMode.PHILIPS -> R.string.sleep_philips_title
+            SleepTestMode.ANDROID_REMOTE -> R.string.sleep_remote_title
+        }
+        sleepTestDialog = TvDialog.confirm(this, getString(title),
             getString(R.string.sleep_test_countdown, 10),
             listOf(TvDialog.Btn(getString(R.string.dialog_cancel)) { cancelSleepTest() }),
             onBack = { cancelSleepTest() }, timeoutSec = 0)
