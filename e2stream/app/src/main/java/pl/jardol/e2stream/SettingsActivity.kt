@@ -257,6 +257,7 @@ class SettingsActivity : Activity() {
         Item.Action(getString(R.string.setting_visible_bouquets), { if (p.hiddenBouquets.isEmpty()) getString(R.string.settings_all) else getString(R.string.settings_hidden_count, p.hiddenBouquets.size) }) { chooseBouquets() },
         Item.Action(getString(R.string.setting_menu_items_and_order)) { showQuickMenuSettings() },
         Item.Action(getString(R.string.setting_remote_control_key_mapping)) { showKeyMap() },
+        Item.Action(getString(R.string.setting_list_key_mapping)) { showListKeyMap() },
         Item.Action(getString(R.string.setting_map_ok_and_arrows_without_banner)) { showNavigationMap(false) },
         Item.Action(getString(R.string.setting_map_ok_and_arrows_with_channel_banner)) { showNavigationMap(true) },
         Item.Action(getString(R.string.setting_sleep_timer), { sleepLabel(p.sleepHours) }) {
@@ -1875,8 +1876,22 @@ class SettingsActivity : Activity() {
         else -> KeyMap.keyName(code)
     }
 
+    private fun keyGroup(code: Int): Int = when {
+        code == KeyMap.WHEEL_UP || code == KeyMap.WHEEL_DOWN -> 6
+        code in KeyMap.navigation -> 0
+        KeyMap.keyName(code).startsWith("CHANNEL_") || KeyMap.keyName(code).startsWith("PAGE_") -> 1
+        code in setOf(KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE,
+            KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_TV_DATA_SERVICE) -> 2
+        code == KeyEvent.KEYCODE_MEDIA_PREVIOUS || code == KeyEvent.KEYCODE_MEDIA_NEXT -> 3
+        KeyMap.keyName(code).startsWith("MEDIA_") -> 4
+        else -> 5
+    }
+
+    private fun <T> sortedKeys(map: Map<Int, T>): List<Map.Entry<Int, T>> =
+        map.entries.sortedWith(compareBy({ keyGroup(it.key) }, { keyLabel(it.key) }))
+
     private fun showKeyMap() {
-        val entries = KeyMap.load(p).entries.filter { it.key !in KeyMap.navigation }
+        val entries = sortedKeys(KeyMap.load(p).filterKeys { it !in KeyMap.navigation })
         val rows = listOf(TvDialog.Item(getString(R.string.settings_add_key), getString(R.string.settings_press_remote))) +
             entries.map { TvDialog.Item(keyLabel(it.key), getString(it.value.labelRes)) } +
             listOf(TvDialog.Item(getString(R.string.settings_restore_defaults)))
@@ -1886,6 +1901,47 @@ class SettingsActivity : Activity() {
                 rows.size - 1 -> { p.keyMap = ""; toast(getString(R.string.message_defaults_restored)); showKeyMap() }
                 else -> chooseAct(entries[w - 1].key)
             }
+        }
+    }
+
+    private fun showListKeyMap() {
+        val entries = sortedKeys(ListKeyMap.load(p))
+        val rows = listOf(TvDialog.Item(getString(R.string.settings_add_key), getString(R.string.settings_press_remote))) +
+            entries.map { TvDialog.Item(keyLabel(it.key), getString(it.value.labelRes)) } +
+            listOf(TvDialog.Item(getString(R.string.settings_restore_defaults)))
+        TvDialog.list(this, getString(R.string.setting_list_key_mapping), rows) { selected ->
+            when (selected) {
+                0 -> captureListKey()
+                rows.lastIndex -> { p.listKeyMap = ""; markChanged("mapowanie listy: domyślne"); toast(getString(R.string.message_defaults_restored)); showListKeyMap() }
+                else -> chooseListAct(entries[selected - 1].key)
+            }
+        }
+    }
+
+    private fun captureListKey() {
+        val dlg = TvDialog.panel(this, getString(R.string.message_press_a_key_on_the_remote), "WSTECZ anuluj", widthFrac = 0.45f) { ctx, _ ->
+            TextView(ctx).apply { text = getString(R.string.settings_list_key_help); textSize = 17f; setTextColor(TvDialog.GREY); isFocusable = true }
+        }
+        dlg.setOnKeyListener { d, code, event ->
+            if (event.action != KeyEvent.ACTION_UP) return@setOnKeyListener true
+            if (code == KeyEvent.KEYCODE_BACK) { d.dismiss(); return@setOnKeyListener true }
+            if (code in KeyMap.fixed) { toast(getString(R.string.settings_key_fixed, KeyMap.keyName(code))); return@setOnKeyListener true }
+            d.dismiss()
+            chooseListAct(code)
+            true
+        }
+    }
+
+    private fun chooseListAct(code: Int) {
+        val map = ListKeyMap.load(p)
+        val actions = ListAct.values().toList()
+        val current = actions.indexOf(map[code] ?: ListAct.NONE)
+        TvDialog.single(this, getString(R.string.settings_key, keyLabel(code)),
+            actions.map { getString(it.labelRes) }, current, onCancel = { showListKeyMap() }) { selected ->
+            map[code] = actions[selected]
+            ListKeyMap.save(p, map)
+            markChanged("mapowanie listy: ${keyLabel(code)} → ${actions[selected].name}")
+            showListKeyMap()
         }
     }
 

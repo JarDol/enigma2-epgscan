@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="list_action_up">Poprzedni kanał na liście</string>
+    <string name="list_action_down">Następny kanał na liście</string>
+    <string name="list_action_bouquet_prev">Poprzedni bukiet</string>
+    <string name="list_action_bouquet_next">Następny bukiet</string>
+    <string name="list_action_page_up">10 pozycji w górę</string>
+    <string name="list_action_page_down">10 pozycji w dół</string>
+    <string name="list_action_event">Opis audycji zaznaczonego kanału</string>
+    <string name="list_action_epg">EPG zaznaczonego kanału</string>
+    <string name="list_action_pip">PiP zaznaczonego kanału</string>
+    <string name="list_action_watch">Oglądaj zaznaczony kanał</string>
+    <string name="list_action_close">Zamknij listę</string>
     <string name="action_none">— brak —</string>
     <string name="action_default_ok">Domyślne działanie OK</string>
     <string name="action_banner">Pokaż pasek kanału</string>

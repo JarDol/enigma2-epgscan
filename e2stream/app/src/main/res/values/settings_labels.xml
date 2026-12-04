@@ -67,6 +67,7 @@
     <string name="setting_visible_bouquets" formatted="false">Widoczne bukiety</string>
     <string name="setting_menu_items_and_order" formatted="false">Pozycje i kolejność menu</string>
     <string name="setting_remote_control_key_mapping" formatted="false">Mapowanie klawiszy pilota</string>
+    <string name="setting_list_key_mapping">Mapowanie klawiszy — lista i historia</string>
     <string name="setting_map_ok_and_arrows_without_banner" formatted="false">Mapowanie OK i strzałek — bez paska</string>
     <string name="setting_map_ok_and_arrows_with_channel_banner" formatted="false">Mapowanie OK i strzałek — z paskiem kanału</string>
     <string name="setting_resume_last_channel_on_startup" formatted="false">Po uruchomieniu wróć do ostatniego kanału</string>

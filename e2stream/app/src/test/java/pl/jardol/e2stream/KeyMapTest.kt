@@ -2,9 +2,26 @@ package pl.jardol.e2stream
 
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class KeyMapTest {
+    @Test
+    fun listDefaultsAndProtectedKeyParsing() {
+        assertEquals(ListAct.UP, ListKeyMap.defaults[KeyEvent.KEYCODE_DPAD_UP])
+        assertEquals(ListAct.DOWN, ListKeyMap.defaults[KeyEvent.KEYCODE_DPAD_DOWN])
+        assertEquals(ListAct.EVENT, ListKeyMap.defaults[KeyEvent.KEYCODE_INFO])
+        assertEquals(ListAct.EPG, ListKeyMap.defaults[KeyEvent.KEYCODE_MENU])
+        assertEquals(ListAct.EPG, ListKeyMap.defaults[KeyEvent.KEYCODE_GUIDE])
+        assertEquals(ListAct.PAGE_UP, ListKeyMap.defaults[KeyEvent.KEYCODE_CHANNEL_UP])
+        assertEquals(ListAct.PAGE_DOWN, ListKeyMap.defaults[KeyEvent.KEYCODE_PAGE_DOWN])
+        val parsed = ListKeyMap.parse("${KeyEvent.KEYCODE_DPAD_UP}=EPG,${KeyEvent.KEYCODE_BACK}=PIP,${KeyEvent.KEYCODE_DPAD_CENTER}=PIP,${KeyEvent.KEYCODE_0}=PIP,broken")
+        assertEquals(ListAct.EPG, parsed[KeyEvent.KEYCODE_DPAD_UP])
+        assertFalse(parsed.containsKey(KeyEvent.KEYCODE_BACK))
+        assertFalse(parsed.containsKey(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertFalse(parsed.containsKey(KeyEvent.KEYCODE_0))
+    }
+
     @Test
     fun wheelMappingsRoundTripIndependently() {
         val map = KeyMap.parse(KeyMap.encode(mapOf(

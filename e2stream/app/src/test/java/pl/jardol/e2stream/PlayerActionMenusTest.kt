@@ -1202,7 +1202,7 @@ class PlayerActionMenusTest {
             channelList.setSelection(1)
             channelList.onItemLongClickListener!!.onItemLongClick(channelList, null, 1, 1)
             drain()
-            val button = TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_1")
+            val button = TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_2")
             assertNotNull(button)
             assertEquals(activity.getString(R.string.epg_pip), button.text.toString())
             button.performClick()
@@ -1214,6 +1214,94 @@ class PlayerActionMenusTest {
         }
         val normalized = Channel(1, main.name, main.ref.lowercase().trimEnd(':'))
         assertEquals(activity.getString(R.string.epg_pip), pipButtons(normalized).single().label)
+    }
+
+    @Test fun listMappingsNavigateAndRemainIndependentFromPlayback() {
+        set("safeMode", false)
+        val channels = (0 until 25).map { Channel(it + 1, "Channel $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
+        set("playList", channels)
+        call("showPanel")
+        val channelList = get<ListView>("list")
+        fun layout() = shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        fun key(code: Int) { activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)); layout() }
+        layout()
+        channelList.setSelection(0); layout()
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(24, channelList.selectedItemPosition)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(0, channelList.selectedItemPosition)
+        key(KeyEvent.KEYCODE_PAGE_DOWN)
+        assertEquals(10, channelList.selectedItemPosition)
+        key(KeyEvent.KEYCODE_CHANNEL_DOWN)
+        assertEquals(20, channelList.selectedItemPosition)
+        key(KeyEvent.KEYCODE_PAGE_DOWN)
+        assertEquals(24, channelList.selectedItemPosition)
+        prefs.listKeyMap = "${KeyEvent.KEYCODE_DPAD_UP}=PAGE_UP,${KeyEvent.KEYCODE_DPAD_DOWN}=NONE"
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(14, channelList.selectedItemPosition)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(14, channelList.selectedItemPosition)
+        assertEquals(Act.CH_UP, KeyMap.load(prefs)[KeyEvent.KEYCODE_DPAD_UP])
+        set("panelHist", true)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(4, channelList.selectedItemPosition)
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(4, channelList.selectedItemPosition)
+    }
+
+    @Test fun selectedChannelPipMenuRechecksStateAndKeepsSelection() {
+        set("safeMode", false)
+        set("panelList", listOf(main, other))
+        call("refreshPanel", 1)
+        get<View>("panel").visibility = View.VISIBLE
+        val channelList = get<ListView>("list")
+        channelList.setSelection(1)
+        shadowOf(Looper.getMainLooper()).idle()
+        val bg = background(pip = 0)
+        call("showChannelPipMenu", other)
+        assertEquals(listOf(activity.getString(R.string.pip_swap), activity.getString(R.string.pip_close_channel)), chips())
+        bgType.getDeclaredField("pip").apply { isAccessible = true }.setInt(bg, -1)
+        pressChip(0)
+        assertEquals(activity.getString(R.string.pip_no_longer_open), get<TextView>("message").text.toString())
+        assertEquals(1, channelList.selectedItemPosition)
+        call("showChannelPipMenu", main)
+        assertEquals(activity.getString(R.string.pip_is_main), get<TextView>("message").text.toString())
+    }
+
+    @Test fun mappedListActionsUseSelectedChannelAndKeepListOpen() {
+        set("safeMode", false)
+        val start = System.currentTimeMillis() / 1000 - 60
+        EpgStore(activity).write(other.ref, listOf(EpgEvent(1, start, 3600, "Other programme", "", "", other.ref, other.name)))
+        set("panelList", listOf(main, other))
+        call("refreshPanel", 1)
+        get<View>("panel").visibility = View.VISIBLE
+        val channelList = get<ListView>("list")
+        channelList.setSelection(1)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO))
+        drain()
+        val description = TvDialog.top()!!
+        assertEquals(activity.getString(R.string.epg_switch_channel), chips()[0])
+        assertEquals(activity.getString(R.string.epg_channel_button), chips()[1])
+        pressChip(1)
+        drain()
+        TvDialog.top()!!.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(description, TvDialog.top())
+        assertEquals(1, channelList.selectedItemPosition)
+        description.dismiss()
+
+        prefs.listKeyMap = "${KeyEvent.KEYCODE_MEDIA_NEXT}=PIP,${KeyMap.WHEEL_UP}=PAGE_UP"
+        activity.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT, 1))
+        assertNull(TvDialog.top())
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
+        assertEquals(listOf(activity.getString(R.string.pip_add_channel)), chips())
+        TvDialog.top()!!.dismiss()
+        assertTrue(activity.dispatchGenericMotionEvent(wheel(1f, 1000)))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, channelList.selectedItemPosition)
+        assertEquals(View.VISIBLE, get<View>("panel").visibility)
     }
 
     @Test fun pipAddAndCloseRecheckStateWhenExecuted() {

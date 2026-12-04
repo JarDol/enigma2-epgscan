@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="list_action_up">Previous channel in list</string>
+    <string name="list_action_down">Next channel in list</string>
+    <string name="list_action_bouquet_prev">Previous bouquet</string>
+    <string name="list_action_bouquet_next">Next bouquet</string>
+    <string name="list_action_page_up">Up 10 positions</string>
+    <string name="list_action_page_down">Down 10 positions</string>
+    <string name="list_action_event">Selected channel programme details</string>
+    <string name="list_action_epg">Selected channel EPG</string>
+    <string name="list_action_pip">Selected channel PiP</string>
+    <string name="list_action_watch">Watch selected channel</string>
+    <string name="list_action_close">Close list</string>
     <string name="action_none">— none —</string>
     <string name="action_default_ok">Default OK action</string>
     <string name="action_banner">Show channel banner</string>

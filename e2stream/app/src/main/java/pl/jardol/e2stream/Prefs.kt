@@ -402,6 +402,10 @@ class Prefs(ctx: Context) {
         get() = s("keyMap")
         set(v) = putS("keyMap", v)
 
+    var listKeyMap: String
+        get() = s("listKeyMap")
+        set(v) = putS("listKeyMap", v)
+
     var keyMapNoBanner: String
         get() = s("keyMapNoBanner")
         set(v) = putS("keyMapNoBanner", v)

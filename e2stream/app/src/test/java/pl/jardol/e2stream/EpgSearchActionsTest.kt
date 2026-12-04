@@ -160,6 +160,49 @@ class EpgSearchActionsTest {
         assertTrue(clicked)
     }
 
+    @Test fun listDescriptionKeepsItsPlaceUnderChannelEpg() {
+        epg.eitOnly = true
+        val channel = Channel(1, "Kanał", ref)
+        val start = System.currentTimeMillis() / 1000 - 60
+        EpgStore(activity).write(ref, listOf(EpgEvent(1, start, 3600, "Program", "Opis", "", ref, channel.name)))
+        epg.showCurrentEvent(channel, listContext = true)
+        drain()
+        val description = TvDialog.top()!!
+        assertEquals(activity.getString(R.string.epg_switch_channel),
+            description.window!!.decorView.findViewWithTag<Button>("chip_0").text.toString())
+        assertEquals(activity.getString(R.string.epg_channel_button),
+            description.window!!.decorView.findViewWithTag<Button>("chip_1").text.toString())
+        clickButton(activity.getString(R.string.epg_channel_button))
+        drain()
+        val schedule = TvDialog.top()!!
+        assertNotSame(description, schedule)
+        assertTrue(description.isShowing)
+        schedule.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(description.isShowing)
+        assertSame(description, TvDialog.top())
+        description.dismiss()
+        currentChannel = channel
+        epg.showCurrentEvent(channel, listContext = true)
+        drain()
+        assertEquals(activity.getString(R.string.epg_channel_button),
+            TvDialog.top()!!.window!!.decorView.findViewWithTag<Button>("chip_0").text.toString())
+    }
+
+    @Test fun listDescriptionWithNoEpgRetainsExtraActions() {
+        epg.eitOnly = true
+        val channel = Channel(1, "No EPG", "1:0:1:AABBCC:456:789:0:0:0:0:")
+        epg.showCurrentEvent(channel, listContext = true) { listOf(TvDialog.Btn("PiP")) }
+        drain()
+        val root = TvDialog.top()!!.window!!.decorView
+        assertEquals(activity.getString(R.string.epg_channel_button), root.findViewWithTag<Button>("chip_0").text.toString())
+        assertEquals("PiP", root.findViewWithTag<Button>("chip_1").text.toString())
+        clickButton(activity.getString(R.string.epg_channel_button))
+        drain()
+        assertTrue(TvDialog.top()!!.isShowing)
+        assertTrue(messages.last().first.contains(activity.getString(R.string.epg_no_epg, channel.name)))
+    }
+
     @Test fun receiverRecordingConfirmationUsesEpgTimeoutAndDoesNotRunAction() {
         Prefs(activity).apply { actionDialogSec = 5; confirmDialogSec = 0 }
         var returned = false

@@ -376,22 +376,7 @@ class PlayerActivity : Activity() {
         list.setOnItemLongClickListener { _, _, pos, _ ->
             panelList.getOrNull(pos)?.let { c ->
                 val r = c.rec
-                if (r == null) {
-                    val bouquetRef = bouquets.getOrNull(panelBouquet)?.ref
-                    val channels = panelList
-                    epg.showCurrentEvent(c) { ev ->
-                        val bg = bgOf(c)
-                        val isMain = !recMode && playList.getOrNull(playIndex)?.let {
-                            OpenWebif.key(it.ref) == OpenWebif.key(c.ref)
-                        } == true
-                        val rec = if (bg != null) bgRecButtons(bg, c, ev)
-                            else if (isMain) { if (isMainBuf(c)) mainRecButtons(c, ev) else emptyList() }
-                            else listOf(TvDialog.Btn(getString(R.string.player_bgrec_menu)) {
-                                unbufferedRecMenu(c, ev, bouquetRef, channels)
-                            })
-                        rec + channelPipButtons(c, bouquetRef, channels)
-                    }
-                }
+                if (r == null) showPanelEvent(c)
                 else if (!r.isDir) showRecordingActions(r)
             }
             true
@@ -2467,7 +2452,79 @@ class PlayerActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) { panelPositionGeneration++; notePilotInput(); resetPanelTimer(); sleepInput() }
+        if (isChannelPanel() && TvDialog.top() == null && event.keyCode !in KeyMap.fixed) {
+            val action = ListKeyMap.load(prefs)[event.keyCode]
+            if (action != null) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    backExit.reset()
+                    if (event.repeatCount == 0 || action in setOf(ListAct.UP, ListAct.DOWN, ListAct.BOUQUET_PREV,
+                            ListAct.BOUQUET_NEXT, ListAct.PAGE_UP, ListAct.PAGE_DOWN)) performListAction(action)
+                }
+                return true
+            }
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun isChannelPanel(): Boolean =
+        ::panel.isInitialized && panel.visibility == View.VISIBLE && !safeMode && !panelPip &&
+            (panelHist || !isRecRef(bouquets.getOrNull(panelBouquet)?.ref))
+
+    private fun performListAction(action: ListAct) {
+        val pos = list.selectedItemPosition
+        when (action) {
+            ListAct.NONE -> Unit
+            ListAct.UP -> if (panelList.isNotEmpty()) list.setSelection(if (pos <= 0) panelList.lastIndex else pos - 1)
+            ListAct.DOWN -> if (panelList.isNotEmpty()) list.setSelection(if (pos < 0 || pos >= panelList.lastIndex) 0 else pos + 1)
+            ListAct.BOUQUET_PREV -> panelBouquetStep(-1)
+            ListAct.BOUQUET_NEXT -> panelBouquetStep(1)
+            ListAct.PAGE_UP -> if (panelList.isNotEmpty()) list.setSelection(maxOf(0, pos - 10))
+            ListAct.PAGE_DOWN -> if (panelList.isNotEmpty()) list.setSelection(minOf(panelList.lastIndex, maxOf(0, pos) + 10))
+            ListAct.EVENT -> panelList.getOrNull(pos)?.let { showPanelEvent(it) }
+            ListAct.EPG -> panelList.getOrNull(pos)?.let { showChannelEpg(it) }
+            ListAct.PIP -> panelList.getOrNull(pos)?.let { showChannelPipMenu(it) }
+            ListAct.WATCH -> onPanelPick(pos)
+            ListAct.CLOSE -> hidePanel()
+        }
+    }
+
+    private fun showPanelEvent(c: Channel) {
+        val bouquetRef = bouquets.getOrNull(panelBouquet)?.ref
+        val channels = panelList
+        epg.showCurrentEvent(c, listContext = !panelPip) { ev ->
+            val bg = bgOf(c)
+            val isMain = !recMode && playList.getOrNull(playIndex)?.let {
+                OpenWebif.key(it.ref) == OpenWebif.key(c.ref)
+            } == true
+            val rec = if (bg != null) bgRecButtons(bg, c, ev)
+                else if (isMain) { if (isMainBuf(c)) mainRecButtons(c, ev) else emptyList() }
+                else listOf(TvDialog.Btn(getString(R.string.player_bgrec_menu)) {
+                    unbufferedRecMenu(c, ev, bouquetRef, channels)
+                })
+            rec + channelPipButtons(c, bouquetRef, channels)
+        }
+    }
+
+    private fun showChannelPipMenu(ch: Channel) {
+        if (!Features.PIP || !prefs.pipEnabled) { showMessage(getString(R.string.pip_disabled)); return }
+        val bg = bgOf(ch)
+        val isMain = !recMode && playList.getOrNull(playIndex)?.let {
+            OpenWebif.key(it.ref) == OpenWebif.key(ch.ref)
+        } == true
+        if ((bg?.pip ?: -1) < 0 && isMain) { showMessage(getString(R.string.pip_is_main)); return }
+        val buttons = if (bg != null && bg.pip >= 0) {
+            listOf(
+                TvDialog.Btn(getString(R.string.pip_swap)) {
+                    val current = bgOf(ch)
+                    if (!Features.PIP || !prefs.pipEnabled) showMessage(getString(R.string.pip_disabled))
+                    else if (recMode) showMessage(getString(R.string.pip_rec_no_swap))
+                    else if (!pipPossible()) showMessage(getString(R.string.pip_needs))
+                    else if (current != null && current.pip >= 0) pipSwap(current)
+                    else showMessage(getString(R.string.pip_no_longer_open))
+                }
+            ) + channelPipButtons(ch, bouquets.getOrNull(panelBouquet)?.ref, panelList)
+        } else channelPipButtons(ch, bouquets.getOrNull(panelBouquet)?.ref, panelList)
+        TvDialog.confirm(this, getString(R.string.pip_title), ch.name, buttons, timeoutSec = prefs.actionDialogSec)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -2482,6 +2539,20 @@ class PlayerActivity : Activity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_SCROLL &&
             event.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) &&
+            isChannelPanel() && TvDialog.top() == null) {
+            val amount = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val code = if (amount > 0) KeyMap.WHEEL_UP else if (amount < 0) KeyMap.WHEEL_DOWN else 0
+            val action = ListKeyMap.load(prefs)[code]
+            if (action != null && action != ListAct.NONE) {
+                panelPositionGeneration++
+                resetPanelTimer()
+                sleepInput()
+                if (!wheelRepeated(event, code)) performListAction(action)
+                return true
+            }
+        }
+        if (event.action == MotionEvent.ACTION_SCROLL &&
+            event.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) &&
             ::panel.isInitialized && panel.visibility != View.VISIBLE && !recMode && !safeMode &&
             TvDialog.top() == null) {
             val amount = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -2492,19 +2563,22 @@ class PlayerActivity : Activity() {
             }
             val act = keyMap[code]
             if (act != null && act != Act.NONE) {
-                val time = event.eventTime
-                // Niektóre piloty wysyłają serię impulsów rolki bez zdarzenia zwolnienia.
-                val repeat = code == lastWheelCode && event.deviceId == lastWheelDevice &&
-                    time >= lastWheelTime && time - lastWheelTime < 650
-                lastWheelCode = code
-                lastWheelDevice = event.deviceId
-                lastWheelTime = time
                 sleepInput()
-                if (!repeat) doAct(act, code)
+                if (!wheelRepeated(event, code)) doAct(act, code)
                 return true
             }
         }
         return super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun wheelRepeated(event: MotionEvent, code: Int): Boolean {
+        val time = event.eventTime
+        val repeat = code == lastWheelCode && event.deviceId == lastWheelDevice &&
+            time >= lastWheelTime && time - lastWheelTime < 650
+        lastWheelCode = code
+        lastWheelDevice = event.deviceId
+        lastWheelTime = time
+        return repeat
     }
 
     private fun refreshPanel(sel: Int) {

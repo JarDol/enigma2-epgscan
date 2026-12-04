@@ -53,6 +53,7 @@
     <string name="settings_press_remote">naciśnij go na pilocie</string>
     <string name="settings_restore_defaults">Przywróć domyślne</string>
     <string name="settings_key_help">Klawisz, który ma wywoływać wybraną akcję podczas oglądania.</string>
+    <string name="settings_list_key_help">Naciśnij klawisz do przypisania na liście kanałów i w historii. OK i WSTECZ pozostają bez zmian.</string>
     <string name="settings_key_fixed">Klawisza %1$s nie można przypisać</string>
     <string name="settings_key">Klawisz %1$s</string>
     <string name="settings_map_with_banner">OK i strzałki — pasek kanału</string>

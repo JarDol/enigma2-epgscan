@@ -213,7 +213,8 @@ class EpgUi(
     // ------------------------------------------------------------ audycja
 
     fun showEvent(ev: EpgEvent, ch: Channel?, scheduledTimer: ZapTimers.Timer? = null, onReturn: () -> Unit = {},
-                  extraBtns: List<TvDialog.Btn> = emptyList(), fromSearch: Boolean = false) {
+                  extraBtns: List<TvDialog.Btn> = emptyList(), fromSearch: Boolean = false,
+                  listContext: Boolean = false) {
         // referencja w pełnej postaci z listy kanałów (z paczki EPG przychodzi skrócona: bez końcowego „:”)
         val ref = (ch?.ref?.takeIf { it.isNotBlank() } ?: ev.sref).let { if (it.count { c -> c == ':' } == 9) "$it:" else it }
         val name = ev.sname.ifBlank { ch?.name ?: "" }
@@ -240,6 +241,9 @@ class EpgUi(
                         }
                     }
                 }
+            }
+            if (listContext && ch != null) {
+                btns += TvDialog.Btn(a.getString(R.string.epg_channel_button), false) { showChannelEpg(ch) }
             }
             eitAlternative(ref, ev)?.let { alternative ->
                 btns += TvDialog.Btn(a.getString(R.string.epg_eit), false) {
@@ -418,7 +422,7 @@ class EpgUi(
 
     /** Od razu opis bieżącej audycji kanału. */
     /** [extra] — dodatkowe przyciski (dostaje bieżącą audycję albo null, gdy EPG brak). */
-    fun showCurrentEvent(ch: Channel? = host.current(), extra: ((EpgEvent?) -> List<TvDialog.Btn>)? = null) {
+    fun showCurrentEvent(ch: Channel? = host.current(), listContext: Boolean = false, extra: ((EpgEvent?) -> List<TvDialog.Btn>)? = null) {
         if (ch == null) return
         io.execute {
             var failure: Exception? = null
@@ -433,8 +437,11 @@ class EpgUi(
                 val noEpg = failure?.let { a.getString(R.string.epg_error, it.message) }
                     ?: a.getString(R.string.epg_no_epg, ch.name)
                 when {
-                    cur != null -> showEvent(cur, ch, extraBtns = buttons)
-                    buttons.isNotEmpty() -> TvDialog.confirm(a, ch.name, noEpg, buttons, timeoutSec = Prefs(a).actionDialogSec)
+                    cur != null -> showEvent(cur, ch, extraBtns = buttons, listContext = listContext)
+                    buttons.isNotEmpty() || listContext -> {
+                        val epgButton = if (listContext) listOf(TvDialog.Btn(a.getString(R.string.epg_channel_button), false) { showChannelEpg(ch) }) else emptyList()
+                        TvDialog.confirm(a, ch.name, noEpg, epgButton + buttons, timeoutSec = Prefs(a).actionDialogSec)
+                    }
                     else -> host.message(noEpg)
                 }
             }

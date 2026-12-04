@@ -44,6 +44,59 @@ enum class Act(val labelRes: Int) {
     PIP_3(R.string.action_pip_3),
 }
 
+enum class ListAct(val labelRes: Int) {
+    NONE(R.string.action_none),
+    UP(R.string.list_action_up),
+    DOWN(R.string.list_action_down),
+    BOUQUET_PREV(R.string.list_action_bouquet_prev),
+    BOUQUET_NEXT(R.string.list_action_bouquet_next),
+    PAGE_UP(R.string.list_action_page_up),
+    PAGE_DOWN(R.string.list_action_page_down),
+    EVENT(R.string.list_action_event),
+    EPG(R.string.list_action_epg),
+    PIP(R.string.list_action_pip),
+    WATCH(R.string.list_action_watch),
+    CLOSE(R.string.list_action_close),
+}
+
+object ListKeyMap {
+    val defaults = linkedMapOf(
+        KeyEvent.KEYCODE_DPAD_UP to ListAct.UP,
+        KeyEvent.KEYCODE_DPAD_DOWN to ListAct.DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT to ListAct.BOUQUET_PREV,
+        KeyEvent.KEYCODE_DPAD_RIGHT to ListAct.BOUQUET_NEXT,
+        KeyEvent.KEYCODE_PAGE_UP to ListAct.PAGE_UP,
+        KeyEvent.KEYCODE_PAGE_DOWN to ListAct.PAGE_DOWN,
+        KeyEvent.KEYCODE_CHANNEL_UP to ListAct.PAGE_UP,
+        KeyEvent.KEYCODE_CHANNEL_DOWN to ListAct.PAGE_DOWN,
+        KeyEvent.KEYCODE_INFO to ListAct.EVENT,
+        KeyEvent.KEYCODE_MENU to ListAct.EPG,
+        KeyEvent.KEYCODE_GUIDE to ListAct.EPG,
+        KeyMap.WHEEL_UP to ListAct.NONE,
+        KeyMap.WHEEL_DOWN to ListAct.NONE,
+    )
+
+    fun parse(value: String): MutableMap<Int, ListAct> {
+        val result = linkedMapOf<Int, ListAct>()
+        for (part in value.split(",")) {
+            val pair = part.split("=")
+            if (pair.size != 2) continue
+            val code = pair[0].trim().toIntOrNull() ?: continue
+            if (code in KeyMap.fixed) continue
+            val action = ListAct.values().firstOrNull { it.name == pair[1].trim() } ?: continue
+            result[code] = action
+        }
+        return result
+    }
+
+    fun load(prefs: Prefs): MutableMap<Int, ListAct> =
+        LinkedHashMap(defaults).apply { putAll(parse(prefs.listKeyMap)) }
+
+    fun save(prefs: Prefs, map: Map<Int, ListAct>) {
+        prefs.listKeyMap = map.entries.joinToString(",") { "${it.key}=${it.value.name}" }
+    }
+}
+
 /** Mapowanie klawiszy w trybie oglądania (bez otwartej listy kanałów). */
 object KeyMap {
     const val WHEEL_UP = -1

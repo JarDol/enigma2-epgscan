@@ -10,6 +10,7 @@
     <string name="epg_until">do</string>
     <string name="epg_watch">Oglądaj</string>
     <string name="epg_eit">EPG EIT</string>
+    <string name="epg_channel_button">EPG</string>
     <string name="epg_switch_channel">Przełącz</string>
     <string name="epg_confirm_switch">Potwierdź przełączenie</string>
     <string name="epg_switch_question">Przełączyć na kanał %1$s?</string>

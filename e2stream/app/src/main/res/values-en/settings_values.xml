@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_list_key_help">Press a key to assign it in the channel list and history. OK and BACK remain unchanged.</string>
     <string name="settings_enabled">✔ enabled</string>
     <string name="settings_disabled">✘ disabled</string>
     <string name="settings_hint_no_login">empty = no login</string>

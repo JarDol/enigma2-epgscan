@@ -141,23 +141,25 @@ class SettingsBackupTest {
 
     @Test
     fun remoteKeyMapsRestoreOnlyForOwnDeviceIncludingLegacyProfiles() {
-        val names = listOf("keyMap", "keyMapBanner", "keyMapNoBanner")
+        val names = listOf("keyMap", "keyMapBanner", "keyMapNoBanner", "listKeyMap")
         val saved = JSONObject().put("keyMap", "1=MENU").put("keyMapBanner", "2=AUDIO")
-            .put("keyMapNoBanner", "3=STATS")
+            .put("keyMapNoBanner", "3=STATS").put("listKeyMap", "4=EPG")
         val data = JSONObject().put("keyMap", JSONObject().put("v", "9=MENU").put("t", 1))
             .put("keyMapBanner", JSONObject().put("v", "9=AUDIO").put("t", 1))
             .put("keyMapNoBanner", JSONObject().put("v", "9=STATS").put("t", 1))
+            .put("listKeyMap", JSONObject().put("v", "9=EPG").put("t", 1))
         prefs.keyMap = "local"
         prefs.keyMapBanner = "local"
         prefs.keyMapNoBanner = "local"
+        prefs.listKeyMap = "local"
         SyncManager.restore(SyncManager.Profile("device-other.json", "TV", "TV", 0, data, saved))
-        assertEquals(listOf("local", "local", "local"), names.map { SettingsBackup.values(prefs)[it] })
+        assertEquals(listOf("local", "local", "local", "local"), names.map { SettingsBackup.values(prefs)[it] })
         SyncManager.restore(SyncManager.Profile("device-other.json", "TV", "TV", 0, data, null))
-        assertEquals(listOf("local", "local", "local"), names.map { SettingsBackup.values(prefs)[it] })
+        assertEquals(listOf("local", "local", "local", "local"), names.map { SettingsBackup.values(prefs)[it] })
         SyncManager.restore(SyncManager.Profile("device-${SyncManager.deviceId()}.json", "TV", "TV", 0, data, saved))
-        assertEquals(listOf("1=MENU", "2=AUDIO", "3=STATS"), names.map { SettingsBackup.values(prefs)[it] })
+        assertEquals(listOf("1=MENU", "2=AUDIO", "3=STATS", "4=EPG"), names.map { SettingsBackup.values(prefs)[it] })
         SyncManager.restore(SyncManager.Profile("device-${SyncManager.legacyDeviceId()}.json", "TV", "TV", 0, data, null))
-        assertEquals(listOf("9=MENU", "9=AUDIO", "9=STATS"), names.map { SettingsBackup.values(prefs)[it] })
+        assertEquals(listOf("9=MENU", "9=AUDIO", "9=STATS", "9=EPG"), names.map { SettingsBackup.values(prefs)[it] })
     }
 
     @Test
