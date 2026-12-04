@@ -49,7 +49,7 @@ internal object SettingsBackup {
         "bufferMs" to "bufferMs", "uiListFont" to "uiListFont", "uiListIcon" to "uiListIcon",
         "uiEpgFont" to "uiEpgFont", "uiBannerFont" to "uiBannerFont", "uiBannerIcon" to "uiBannerIcon",
         "bannerSec" to "bannerSec", "channelListSec" to "channelListSec", "pinMin" to "pinMin",
-        "tsMin" to "tsMin", "bgCount" to "bgCount", "bgBufMin" to "bgBufMin", "pipFrameMs" to "pipFrameMs", "pipPos" to "pipPos",
+        "tsMin" to "tsMin", "tsWriteBatchBytes" to "tsWriteBatch", "bgCount" to "bgCount", "bgBufMin" to "bgBufMin", "pipFrameMs" to "pipFrameMs", "pipPos" to "pipPos",
         "tsStepSec" to "tsStepSec", "tsStepMin" to "tsStepMin",
         "tsStepSecLong" to "tsStepSecLong", "tsStepUdSec" to "tsStepUdSec", "tsStepUdLongMin" to "tsStepUdLongMin",
         "tsBannerSec" to "tsBannerSec",
@@ -66,6 +66,7 @@ internal object SettingsBackup {
     )
     private val bools = linkedMapOf(
         "resumeLast" to "resumeLast", "invertUpDown" to "invertUpDown", "tsBackLive" to "tsBackLive",
+        "bgProtectAll" to "bgProtectAll", "bgProtectEvent" to "bgProtectEvent", "bgReplaceMsg" to "bgReplaceMsg",
         "pipEnabled" to "pipEnabled",
         "epgDaily" to "epgDaily", "picons" to "picons", "missingPiconLogo" to "missingPiconLogo",
         "showStats" to "showStats", "logFtp" to "logFtp", "hideInfoDialogs" to "hideInfoDialogs",

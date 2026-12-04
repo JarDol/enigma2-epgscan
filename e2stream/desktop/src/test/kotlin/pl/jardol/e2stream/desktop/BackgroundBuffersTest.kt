@@ -8,6 +8,42 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BackgroundBuffersTest {
+    @Test
+    fun replacingAnUnprotectedRecordingSavesItsData() {
+        val root = java.nio.file.Files.createTempDirectory("background-recording").toFile()
+        var now = 1000L
+        val recording = TimeshiftBuffer(root.resolve("buffer"), 5, clock = { now }, reserveBytes = 0)
+        val next = TimeshiftBuffer(root.resolve("other"), 5, clock = { now }, reserveBytes = 0)
+        val recDir = root.resolve("saved")
+        try {
+            val data = ByteArray(TimeshiftBuffer.PACKET * 10)
+            for (i in 0 until 10) data[i * TimeshiftBuffer.PACKET] = 0x47
+            recording.write(data, 0, data.size)
+            assertTrue(recording.startRecording(recDir, 0, Long.MAX_VALUE, 1_000_000) {})
+            val buffers = BackgroundBuffers<TimeshiftBuffer> { false }
+            buffers.park("old", recording, 1)
+            now += 1_000
+            buffers.park("new", next, 1).forEach { it.close() }
+            assertTrue(recDir.resolve("00000.ts").readBytes().contentEquals(data))
+            assertEquals(listOf("new"), buffers.snapshot().map { it.first })
+        } finally {
+            recording.close()
+            next.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun recordingProtectionFollowsSettingsAndAlwaysKeepsPip() {
+        assertTrue(protectedBackground(true, false, null, false, false))
+        assertTrue(protectedBackground(false, true, "audycja", false, true))
+        assertTrue(protectedBackground(false, true, "do-zamkniecia-bufora", true, false))
+        assertTrue(protectedBackground(false, true, null, false, false))
+        assertFalse(protectedBackground(false, true, "do-zamkniecia-bufora", false, true))
+        assertFalse(protectedBackground(false, true, "audycja", false, false))
+        assertFalse(protectedBackground(false, false, null, true, true))
+    }
+
     private data class Buffer(val name: String, var recording: Boolean = false, var pip: Boolean = false)
 
     @Test

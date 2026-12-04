@@ -30,6 +30,7 @@ data class DesktopConfig(
     val universalRemoteBindings: String = "",
     val videoScaleMode: VideoScaleMode = VideoScaleMode.FIT,
     val vlcDeint: String = "auto",
+    val skipProgressiveDeinterlace: Boolean = false,
     val vlcHwMode: String = "auto",
     val bufferMs: Int = 1000,
     val audioLang: String = "pl",
@@ -75,9 +76,13 @@ data class DesktopConfig(
     val lastPiconFetchDay: String = "",
     val piconPackIdentity: String = "",
     val tsMin: Int = 0,
+    val tsWriteBatch: Int = 0,
     val tsDir: String = "",
     val bgCount: Int = 0,
     val bgBufMin: Int = -1,
+    val bgProtectAll: Boolean = false,
+    val bgProtectEvent: Boolean = true,
+    val bgReplaceMsg: Boolean = true,
     val pipEnabled: Boolean = false,
     val pipFrameMs: Int = 1000,
     val pipPos: Int = 5,
@@ -178,6 +183,7 @@ data class DesktopConfig(
             setProperty("universalRemoteBindings", universalRemoteBindings)
             setProperty("videoScaleMode", videoScaleMode.name)
             setProperty("vlcDeint", vlcDeint)
+            setProperty("skipProgressiveDeinterlace", skipProgressiveDeinterlace.toString())
             setProperty("vlcHwMode", vlcHwMode)
             setProperty("bufferMs", bufferMs.toString())
             setProperty("audioLang", audioLang)
@@ -222,8 +228,12 @@ data class DesktopConfig(
             setProperty("lastPiconFetchDay", lastPiconFetchDay)
             setProperty("piconPackIdentity", piconPackIdentity)
             setProperty("tsMin", tsMin.toString())
+            setProperty("tsWriteBatch", tsWriteBatch.toString())
             setProperty("bgCount", bgCount.toString())
             setProperty("bgBufMin", bgBufMin.toString())
+            setProperty("bgProtectAll", bgProtectAll.toString())
+            setProperty("bgProtectEvent", bgProtectEvent.toString())
+            setProperty("bgReplaceMsg", bgReplaceMsg.toString())
             setProperty("pipEnabled", pipEnabled.toString())
             setProperty("pipFrameMs", pipFrameMs.toString())
             setProperty("pipPos", pipPos.toString())
@@ -344,6 +354,7 @@ data class DesktopConfig(
                 videoScaleMode = VideoScaleMode.entries.firstOrNull { it.name == properties.getProperty("videoScaleMode") }
                     ?: VideoScaleMode.FIT,
                 vlcDeint = string("vlcDeint", defaults.vlcDeint).takeIf { it in deinterlaceModes } ?: defaults.vlcDeint,
+                skipProgressiveDeinterlace = bool("skipProgressiveDeinterlace", defaults.skipProgressiveDeinterlace),
                 vlcHwMode = string("vlcHwMode", defaults.vlcHwMode).takeIf { it in hardwareModes } ?: defaults.vlcHwMode,
                 bufferMs = int("bufferMs", defaults.bufferMs, 250..10_000),
                 audioLang = string("audioLang", defaults.audioLang),
@@ -390,8 +401,12 @@ data class DesktopConfig(
                 lastPiconFetchDay = string("lastPiconFetchDay", ""),
                 piconPackIdentity = string("piconPackIdentity", ""),
                 tsMin = int("tsMin", defaults.tsMin, 0..600),
+                tsWriteBatch = int("tsWriteBatch", 0, 0..1024 * 1024).takeIf { it in TimeshiftBuffer.WRITE_BATCH_OPTIONS } ?: 0,
                 bgCount = int("bgCount", if (int("bgBufMin", 0, -1..600) > 0) 2 else defaults.bgCount, 0..3),
                 bgBufMin = int("bgBufMin", defaults.bgBufMin, -1..600).let { if (it == 0) -1 else it },
+                bgProtectAll = bool("bgProtectAll", defaults.bgProtectAll),
+                bgProtectEvent = bool("bgProtectEvent", defaults.bgProtectEvent),
+                bgReplaceMsg = bool("bgReplaceMsg", defaults.bgReplaceMsg),
                 pipEnabled = bool("pipEnabled", defaults.pipEnabled),
                 pipFrameMs = int("pipFrameMs", defaults.pipFrameMs, 1000..5000),
                 pipPos = int("pipPos", defaults.pipPos, 0..7),

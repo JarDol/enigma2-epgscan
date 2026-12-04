@@ -1,5 +1,6 @@
 package pl.jardol.e2stream.desktop
 
+import pl.jardol.e2stream.desktop.LocalRecordings.RecordingExtract
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
@@ -11,6 +12,38 @@ import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
 
 class LocalRecordingsTest {
+    @Test
+    fun extractsOnlyOverlappingSegmentsWithoutChangingOriginal() {
+        val root = Files.createTempDirectory("e2stream-extract").toFile()
+        val original = root.resolve("original").apply { mkdir() }
+        try {
+            val first = packets(2)
+            val second = packets(3)
+            original.resolve("00000.ts").writeBytes(first)
+            original.resolve("00001.ts").writeBytes(second)
+            val event = LoggedProgramme("Film", "Opis", 160, 220)
+            val segments = org.json.JSONArray()
+                .put(JSONObject().put("name", "00000.ts").put("begin", 100_000).put("end", 160_000))
+                .put(JSONObject().put("name", "00001.ts").put("begin", 160_000).put("end", 220_000))
+            val events = org.json.JSONArray().put(JSONObject().put("title", event.title).put("description", event.description)
+                .put("begin", event.begin).put("end", event.end))
+            LocalRecordings.writeInfo(original, JSONObject().put("recording", false).put("recoveryPaths", org.json.JSONArray())
+                .put("segments", segments).put("events", events))
+            assertEquals(listOf(event), RecordingExtract.available(original))
+            val extracted = RecordingExtract.extract(original, event)
+            assertEquals(listOf("00000.ts"), LocalRecordings.parts(extracted).map { it.name })
+            assertTrue(extracted.resolve("00000.ts").readBytes().contentEquals(second))
+            assertTrue(original.resolve("00000.ts").readBytes().contentEquals(first))
+            assertTrue(original.resolve("00001.ts").readBytes().contentEquals(second))
+            assertEquals(listOf(event), RecordingExtract.available(extracted))
+            original.resolve("00001.ts").delete()
+            assertTrue(RecordingExtract.available(original).isEmpty())
+            assertFailsWith<java.io.IOException> { RecordingExtract.extract(original, event) }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun packets(count: Int): ByteArray = ByteArray(count * TimeshiftBuffer.PACKET).also { bytes ->
         for (index in 0 until count) bytes[index * TimeshiftBuffer.PACKET] = 0x47
     }
@@ -227,16 +260,48 @@ class LocalRecordingsTest {
             JSONObject().put("title", "Mecz").put("channel", "TVP 1 HD").put("begin", 1_000_000L).put("durationMs", 120_000L),
         )
         try {
+            LocalRecordings.writeInfo(
+                dir,
+                JSONObject().put("title", "Mecz wznowiony").put("channel", "TVP 1 HD")
+                    .put("begin", 1_000_000L).put("durationMs", 120_000L),
+            )
+            assertEquals("Mecz wznowiony", LocalRecordings.readInfo(dir)?.optString("title"))
+            assertFalse(File(dir, "${LocalRecordings.INFO}.tmp").exists())
             val list = LocalRecordings.list(config)
             assertEquals(1, list.size)
-            assertEquals("Mecz", list[0].title)
+            assertEquals("Mecz wznowiony", list[0].title)
             assertEquals(120L, list[0].lengthSec)
             assertEquals(15L * TimeshiftBuffer.PACKET, list[0].size)
-            val file = LocalRecordings.export(config, list[0]) {}
+            val file = File(LocalRecordings.root(config), "${dir.name}.ts").apply { writeText("old export") }
+            LocalRecordings.export(config, list[0]) {}
             assertEquals(15L * TimeshiftBuffer.PACKET, file.length())
+            assertFalse(File(file.parentFile, "${file.name}.tmp").exists())
             assertNotNull(LocalRecordings.dirOf(config, list[0]))
             assertTrue(LocalRecordings.delete(config, list[0]))
             assertTrue(LocalRecordings.list(config).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedExportKeepsSourcePartsAndRemovesTemporaryOutput() {
+        val root = Files.createTempDirectory("e2stream-rec-export-recovery").toFile()
+        val config = DesktopConfig(tsDir = root.path)
+        val dir = File(LocalRecordings.root(config), "recording")
+        dir.mkdirs()
+        File(dir, "00000.ts").writeBytes(packets(10))
+        LocalRecordings.writeInfo(dir, JSONObject().put("title", "Recording").put("channel", "TVP"))
+        val recording = LocalRecordings.list(config).single()
+        val target = File(LocalRecordings.root(config), "${dir.name}.ts")
+        target.mkdirs()
+        File(target, "blocker").writeText("keep")
+        try {
+            assertFailsWith<Exception> { LocalRecordings.export(config, recording) {} }
+            assertTrue(LocalRecordings.parts(dir).single().exists())
+            assertFalse(File(target.parentFile, "${target.name}.tmp").exists())
+            assertTrue(target.deleteRecursively())
+            assertTrue(LocalRecordings.export(config, recording) {}.exists())
         } finally {
             root.deleteRecursively()
         }

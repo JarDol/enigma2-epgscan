@@ -1,10 +1,12 @@
 package pl.jardol.e2stream.desktop
 
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.nio.file.Files
 import java.util.Base64
 
 data class Bouquet(val name: String, val ref: String)
@@ -298,6 +300,51 @@ class DecoderClient(private val config: DesktopConfig) {
     fun recordingUrl(path: String): String {
         validatePort(config.httpPort, "OpenWebif")
         return "http://${hostForUrl(config.host)}:${config.httpPort}/file?file=${encode(path)}"
+    }
+
+    /** Pobranie bez nadpisywania istniejącego pliku; częściowy plik pozostaje niewidoczny jako nagranie. */
+    fun downloadRecording(recording: Recording, directory: File, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+        require(!recording.isDir && recording.path.isNotBlank()) { "Wybierz nagranie, nie katalog." }
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Nie można utworzyć katalogu ${directory.path}")
+        val filename = recording.path.substringAfterLast('/').replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim().trimEnd('.').take(180)
+        if (filename.isEmpty() || filename == "." || filename == "..") throw IOException("Nieprawidłowa nazwa nagrania.")
+        val target = directory.resolve(filename)
+        if (target.exists()) throw IOException("Plik już istnieje: ${target.path}")
+        val connection = URI(recordingUrl(recording.path)).toURL().openConnection() as HttpURLConnection
+        val temp = Files.createTempFile(directory.toPath(), ".e2stream-download-", ".part")
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 30_000
+            if (config.username.isNotBlank()) {
+                val credentials = "${config.username}:${config.password}"
+                val encoded = Base64.getEncoder().encodeToString(credentials.toByteArray(Charsets.UTF_8))
+                connection.setRequestProperty("Authorization", "Basic $encoded")
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK)
+                throw IOException("Pobieranie: HTTP ${connection.responseCode}")
+            val expected = connection.contentLengthLong
+            var written = 0L
+            connection.inputStream.use { input ->
+                Files.newOutputStream(temp).buffered().use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        written += count
+                        progress(written, expected)
+                    }
+                }
+            }
+            if (written == 0L || (expected >= 0 && written != expected)) throw IOException("Niepełne pobieranie nagrania.")
+            Files.move(temp, target.toPath())
+            return target
+        } finally {
+            connection.disconnect()
+            Files.deleteIfExists(temp)
+        }
     }
 
     fun loadNow(bouquet: Bouquet): Map<String, NowEvent> {

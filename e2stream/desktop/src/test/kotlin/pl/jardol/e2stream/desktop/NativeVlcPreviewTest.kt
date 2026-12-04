@@ -11,6 +11,110 @@ import kotlin.test.assertEquals
 
 class NativeVlcPreviewTest {
     @Test
+    fun automaticDeinterlaceFollowsFrameFlagsAcrossChannelChanges() {
+        assumeTrue(System.getenv("E2STREAM_TEST_VLC") == "1")
+        val progressive = System.getenv("E2STREAM_TEST_PROGRESSIVE")?.let { java.io.File(it) }
+        val interlaced = System.getenv("E2STREAM_TEST_INTERLACED")?.let { java.io.File(it) }
+        assumeTrue(progressive?.isFile == true && interlaced?.isFile == true)
+        VlcRuntime.preferInternal = false
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val session = VlcSession { errors.add(it) }
+        val messages = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val log = VlcRuntime.factory().application().newLog().apply {
+            setLevel(uk.co.caprica.vlcj.log.LogLevel.DEBUG)
+            addLogListener { _, _, _, _, _, _, _, message -> messages.add(message) }
+        }
+        val automatic = DesktopConfig(
+            vlcRender = "cpu", vlcHwMode = "off", vlcDeint = "yadif2x",
+            lightDecode = "off", skipProgressiveDeinterlace = true,
+        )
+        fun playAndCheck(file: java.io.File, config: DesktopConfig, expected: String, filter: String?) {
+            messages.clear()
+            val url = java.net.URI("file", "", file.toURI().path, null).toASCIIString()
+            javax.swing.SwingUtilities.invokeAndWait { session.play(url, config) }
+            val before = session.frames.count.get()
+            val deadline = System.currentTimeMillis() + 10_000
+            fun currentLogs() = messages.toList().dropWhile { "successfully opened" !in it }
+            fun filterActive(lines: List<String>) = if (filter == "*") {
+                lines.any { "using video filter module \"deinterlace\"" in it }
+            } else lines.any { "using $filter deinterlace method" in it }
+            while (System.currentTimeMillis() < deadline &&
+                (currentLogs().none { expected in it } || session.frames.count.get() < before + 15 ||
+                    (filter != null && !filterActive(currentLogs())))
+            ) Thread.sleep(50)
+            val current = currentLogs()
+            val diagnostics = "VLC logs: ${current.filter { "deinterlac" in it || "interlaced" in it }}; errors: $errors"
+            assertTrue(current.any { expected in it }, "Expected $expected; $diagnostics")
+            assertTrue(session.frames.count.get() >= before + 15, "No rendered frames; $diagnostics")
+            if (filter != null) {
+                assertTrue(filterActive(current), "Filter not active; $diagnostics")
+            } else {
+                assertTrue(current.none { "using video filter module \"deinterlace\"" in it }, "Unexpected filter; $diagnostics")
+            }
+        }
+        try {
+            playAndCheck(progressive!!, automatic, "deinterlace -1, mode yadif2x, is_needed 0", null)
+            session.uhdHint = true
+            playAndCheck(interlaced!!, automatic.copy(lightDecode = "uhd"), "deinterlace -1, mode yadif2x, is_needed 1", "yadif2x")
+            session.uhdHint = false
+            playAndCheck(progressive, automatic, "deinterlace -1, mode yadif2x, is_needed 0", null)
+            playAndCheck(interlaced, automatic.copy(vlcDeint = "bob"), "deinterlace -1, mode bob, is_needed 1", "bob")
+            playAndCheck(interlaced, automatic.copy(vlcDeint = "auto"), "deinterlace -1, mode auto, is_needed 1", "*")
+            session.uhdHint = true
+            playAndCheck(progressive, automatic.copy(skipProgressiveDeinterlace = false, lightDecode = "uhd"), "deinterlace 1, mode yadif2x", "yadif2x")
+            session.uhdHint = false
+            playAndCheck(interlaced, automatic.copy(vlcDeint = "off"), "deinterlace 0, mode", null)
+            assertTrue(errors.isEmpty(), errors.toString())
+        } finally {
+            session.close()
+            log.release()
+        }
+    }
+
+    @Test
+    fun uhdHintAndDetectionKeepSelectedDeinterlaceWithLightDecoding() {
+        assumeTrue(System.getenv("E2STREAM_TEST_VLC") == "1")
+        val directory = Files.createTempDirectory("e2stream-vlc-uhd").toFile()
+        val uhd = directory.resolve("uhd.png")
+        val hd = directory.resolve("hd.png")
+        ImageIO.write(BufferedImage(3840, 2160, BufferedImage.TYPE_INT_RGB), "png", uhd)
+        ImageIO.write(BufferedImage(640, 360, BufferedImage.TYPE_INT_RGB), "png", hd)
+        VlcRuntime.preferInternal = false
+        val session = VlcSession { }
+        val mode = VlcSession::class.java.getDeclaredField("lastDeinterlace").apply { isAccessible = true }
+        val detected = VlcSession::class.java.getDeclaredField("uhdDetected").apply { isAccessible = true }
+        val options = VlcSession::class.java.getDeclaredField("lastOptions").apply { isAccessible = true }
+        val config = DesktopConfig(vlcRender = "cpu", vlcHwMode = "off", vlcDeint = "yadif2x", lightDecode = "uhd")
+        fun url(file: java.io.File) = java.net.URI("file", "", file.toURI().path, null).toASCIIString()
+        try {
+            javax.swing.SwingUtilities.invokeAndWait {
+                session.uhdHint = true
+                session.play(url(hd), config)
+            }
+            assertEquals(uk.co.caprica.vlcj.player.base.DeinterlaceMode.YADIF2X, mode.get(session))
+            assertTrue((options.get(session) as List<*>).contains(":avcodec-skiploopfilter=4"))
+            javax.swing.SwingUtilities.invokeAndWait {
+                session.resetFallbacks()
+                session.uhdHint = false
+                session.play(url(uhd), config)
+            }
+            val deadline = System.currentTimeMillis() + 20_000
+            while ((!detected.getBoolean(session) || !(options.get(session) as List<*>).contains(":avcodec-skiploopfilter=4")) &&
+                System.currentTimeMillis() < deadline) Thread.sleep(100)
+            assertTrue(detected.getBoolean(session), "4K video was not detected")
+            assertTrue((options.get(session) as List<*>).contains(":avcodec-skiploopfilter=4"))
+            javax.swing.SwingUtilities.invokeAndWait { }
+            Thread.sleep(500)
+            assertEquals(uk.co.caprica.vlcj.player.base.DeinterlaceMode.YADIF2X, mode.get(session))
+        } finally {
+            session.close()
+            uhd.delete()
+            hd.delete()
+            directory.delete()
+        }
+    }
+
+    @Test
     fun subtitleTrackCanBeSelectedAndRendered() {
         assumeTrue(System.getenv("E2STREAM_TEST_VLC") == "1")
         val source = System.getenv("E2STREAM_TEST_SUBTITLE")

@@ -21,6 +21,7 @@ class DesktopConfigTest {
             remoteBindings = "119=CHANNEL_UP",
             videoScaleMode = VideoScaleMode.CROP,
             vlcDeint = "yadif2x",
+            skipProgressiveDeinterlace = true,
             vlcHwMode = "off",
             bufferMs = 2500,
             audioLang = "pl,en",
@@ -64,8 +65,12 @@ class DesktopConfigTest {
             lastPiconFetchDay = "2025-01-31",
             piconPackIdentity = "receiver:8770/sha256:abc",
             tsMin = 90,
+            tsWriteBatch = 262144,
             bgCount = 3,
             bgBufMin = 15,
+            bgProtectAll = true,
+            bgProtectEvent = false,
+            bgReplaceMsg = false,
             pipEnabled = true,
             pipFrameMs = 3000,
             pipPos = 7,
@@ -107,6 +112,11 @@ class DesktopConfigTest {
             Files.deleteIfExists(path)
             Files.deleteIfExists(directory)
         }
+    }
+
+    @Test
+    fun progressiveDeinterlaceOptionDefaultsToDisabledForExistingSettings() {
+        assertEquals(false, DesktopConfig.fromProperties(java.util.Properties()).skipProgressiveDeinterlace)
     }
 
     @Test

@@ -38,4 +38,12 @@ class WatchdogTest {
         backoff.playing(131_000)
         assertEquals(0, backoff.streak)
     }
+
+    @Test
+    fun startupVideoRecoveryRetriesOnlyOncePerPlayback() {
+        val retry = StartupVideoRetry()
+        assertTrue(retry.shouldRetry(1))
+        assertFalse(retry.shouldRetry(1))
+        assertTrue(retry.shouldRetry(2))
+    }
 }

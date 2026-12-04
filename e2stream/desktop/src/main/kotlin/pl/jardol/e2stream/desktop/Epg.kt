@@ -77,19 +77,23 @@ internal class EpgStore(private val dir: File = DesktopConfig.appDataDir().resol
 /** Dostęp do EPG: pamięć (10 min) → plik lokalny (do 26 h) → dekoder. */
 internal class EpgRepository(val store: EpgStore = EpgStore()) {
     private val memory = ConcurrentHashMap<String, Pair<Long, List<EpgEvent>>>()
-    /** Audycje z EIT strumienia (teraz/następne) — ważniejsze od EPG z dekodera, do zamknięcia aplikacji. */
-    private val eitOverlay = ConcurrentHashMap<String, List<EpgEvent>>()
+    private data class EitSnapshot(val events: List<EpgEvent>, val correctTimes: Boolean)
+    private val eitOverlay = ConcurrentHashMap<String, EitSnapshot>()
 
     fun invalidate() = memory.clear()
 
     private fun withEit(ref: String, events: List<EpgEvent>): List<EpgEvent> {
-        val eit = eitOverlay[serviceKey(ref)] ?: return events
-        return EitMerge.merge(events, eit, { it.begin }, { it.end }, { it.id })
+        val snapshot = eitOverlay[serviceKey(ref)] ?: return events
+        val live = snapshot.events.filter { it.end > System.currentTimeMillis() / 1000 }
+        return EitEpg.reconcile(events, live, snapshot.correctTimes)
     }
+
+    fun eitAlternative(ref: String, event: EpgEvent, now: Long = System.currentTimeMillis() / 1000): EpgEvent? =
+        eitOverlay[serviceKey(ref)]?.events?.let { EitEpg.alternative(event, it, now) }
 
     /** Bieżąca i następna audycja z danych lokalnych (z EIT), bez sieci. */
     fun nowNext(ref: String, now: Long = System.currentTimeMillis() / 1000): Pair<EpgEvent?, EpgEvent?> {
-        val events = cached(ref) ?: eitOverlay[serviceKey(ref)] ?: return null to null
+        val events = cached(ref) ?: eitOverlay[serviceKey(ref)]?.events ?: return null to null
         val current = events.firstOrNull { it.begin <= now && now < it.end }
         val next = events.firstOrNull { it.begin >= (current?.end ?: now) }
         return current to next
@@ -102,16 +106,22 @@ internal class EpgRepository(val store: EpgStore = EpgStore()) {
     fun applyEit(ref: String, name: String, events: List<EitEvent>, persist: Boolean): List<Pair<EpgEvent?, EpgEvent>> {
         if (events.isEmpty()) return emptyList()
         val key = serviceKey(ref)
-        val eit = events.map { EpgEvent(it.id, it.begin, it.duration, it.title, it.shortDesc, it.longDesc, ref, name) }
+        val now = System.currentTimeMillis() / 1000
+        val eit = events.filter { it.begin + it.duration > now }
+            .map { EpgEvent(it.id, it.begin, it.duration, it.title, it.shortDesc, it.longDesc, ref, name) }
+        if (eit.isEmpty()) {
+            eitOverlay.remove(key)
+            return emptyList()
+        }
         val base = rawCached(ref) ?: store.read(ref)?.second ?: emptyList()
         val diff = EitMerge.changes(base, eit, { it.begin }, { it.end }, { it.title })
-        eitOverlay[key] = eit
-        if (persist && diff.isNotEmpty()) {
+        eitOverlay[key] = EitSnapshot(eit, persist)
+        val corrected = EitEpg.reconcile(base, eit, correctTimes = true)
+        if (persist && corrected != base) {
             runCatching {
                 val at = store.read(ref)?.first ?: System.currentTimeMillis()
-                val merged = EitMerge.merge(base, eit, { it.begin }, { it.end }, { it.id })
-                store.write(ref, merged, at)
-                memory[key] = System.currentTimeMillis() to merged
+                store.write(ref, corrected, at)
+                memory[key] = System.currentTimeMillis() to corrected
             }.onFailure { AppLog.i("EIT: zapis EPG kanału $name: ${it.message}") }
         }
         return diff
@@ -142,7 +152,7 @@ internal class EpgRepository(val store: EpgStore = EpgStore()) {
         } catch (e: Exception) {
             // Dekoder niedostępny — lepsze starsze dane niż żadne.
             store.read(ref)?.second?.takeIf { it.isNotEmpty() }?.let { withEit(ref, it) }
-                ?: eitOverlay[key]
+                ?: eitOverlay[key]?.events?.filter { it.end > System.currentTimeMillis() / 1000 }?.takeIf { it.isNotEmpty() }
                 ?: throw e
         }
     }

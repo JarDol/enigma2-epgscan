@@ -1,12 +1,108 @@
 package pl.jardol.e2stream.desktop
 
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class TimeshiftTest {
+    @Test
+    fun failedTimedBatchDoesNotAdvanceTotalAndPreservesEarlierRecording() {
+        val dir = Files.createTempDirectory("e2stream-ts-batch-error").toFile()
+        val recordingDir = dir.resolve("recording")
+        var now = 1_000L
+        val done = CountDownLatch(1)
+        val buffer = TimeshiftBuffer(dir, 30, clock = { now }, reserveBytes = 0, writeBatchBytes = 256 * 1024,
+            openOutput = { file ->
+                val delegate = file.outputStream()
+                object : java.io.OutputStream() {
+                    var writes = 0
+                    override fun write(b: Int) = delegate.write(b)
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                        if (++writes > 1) throw java.io.IOException("disk full")
+                        delegate.write(bytes, offset, length)
+                    }
+                    override fun close() = delegate.close()
+                }
+            },
+        )
+        try {
+            val data = packets(20)
+            buffer.write(data, 0, data.size)
+            assertTrue(buffer.startRecording(recordingDir, 0, Long.MAX_VALUE, 10_000_000) { done.countDown() })
+            assertEquals(data.size.toLong(), buffer.total)
+            now += 1_000
+            buffer.write(data, 0, data.size)
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            assertNotNull(buffer.failed)
+            assertEquals(data.size.toLong(), buffer.total)
+            assertTrue(recordingDir.resolve("00000.ts").readBytes().contentEquals(data))
+        } finally {
+            buffer.close()
+            recordingDir.listFiles()?.forEach { it.delete() }
+            recordingDir.delete()
+            dir.listFiles()?.forEach { it.delete() }
+            dir.delete()
+        }
+    }
+
+    @Test
+    fun batchesBecomeReadableAfterTimeoutAndAtRotation() {
+        val dir = Files.createTempDirectory("e2stream-ts-batch").toFile()
+        var now = 0L
+        val buffer = TimeshiftBuffer(dir, 30, clock = { now }, reserveBytes = 0, writeBatchBytes = 256 * 1024)
+        try {
+            val data = packets(20)
+            buffer.write(data, 0, data.size)
+            assertEquals(0, buffer.total)
+            assertTrue(buffer.await(0, 3_000) { false })
+            assertEquals(data.size.toLong(), buffer.total)
+            buffer.write(data, 0, data.size)
+            now = 60_000
+            buffer.write(data, 0, data.size)
+            assertEquals(data.size * 2L, buffer.total)
+            assertTrue(buffer.await(buffer.total, 3_000) { false })
+            val actual = ByteArray(data.size * 3)
+            var position = 0
+            while (position < actual.size) {
+                val count = buffer.read(position.toLong(), actual, position, actual.size - position)
+                assertTrue(count > 0)
+                position += count
+            }
+            assertTrue(actual.contentEquals(data + data + data))
+        } finally {
+            buffer.close()
+            dir.listFiles()?.forEach { it.delete() }
+            dir.delete()
+        }
+    }
+
+    @Test
+    fun pendingBatchIsIncludedWhenRecordingStops() {
+        val dir = Files.createTempDirectory("e2stream-ts-batch-rec").toFile()
+        var now = 1000L
+        val buffer = TimeshiftBuffer(dir, 30, clock = { now }, reserveBytes = 0, writeBatchBytes = 256 * 1024)
+        val recordingDir = dir.resolve("recording")
+        try {
+            val data = packets(20)
+            buffer.write(data, 0, data.size)
+            assertTrue(buffer.startRecording(recordingDir, 0, Long.MAX_VALUE, 10_000_000) {})
+            buffer.write(data, 0, data.size)
+            now += 1_000
+            buffer.stopRecording("test")
+            assertEquals(data.size * 2L, recordingDir.listFiles()!!.filter { it.extension == "ts" }.sumOf { it.length() })
+        } finally {
+            buffer.close()
+            recordingDir.listFiles()?.forEach { it.delete() }
+            recordingDir.delete()
+            dir.listFiles()?.forEach { it.delete() }
+            dir.delete()
+        }
+    }
+
     @Test
     fun recordingSeekAccumulatesPendingStepsAndRespectsBounds() {
         assertEquals(40_000, recordingSeekTarget(10_000, 20_000, 20_000, 100_000))
@@ -36,6 +132,20 @@ class TimeshiftTest {
             buffer.close()
             dir.listFiles()?.forEach { it.delete() }
             dir.delete()
+        }
+    }
+
+    @Test
+    fun storageProbeRequiresReserveAndRemovesItsTemporaryFile() {
+        val dir = Files.createTempDirectory("e2stream-ts-storage").toFile().resolve("timeshift")
+        try {
+            assertTrue(TimeshiftBuffer.storageWritable(dir, reserveBytes = 100) { 100 })
+            assertTrue(dir.isDirectory)
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+            assertTrue(!TimeshiftBuffer.storageWritable(dir, reserveBytes = 100) { 99 })
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+        } finally {
+            dir.parentFile?.deleteRecursively()
         }
     }
 

@@ -3,6 +3,16 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.9
+
+- Opcja pomijania usuwania przeplotu dla obrazu progresywnego używa flag klatek VLC; lżejsze dekodowanie 4K nie wyłącza już automatycznie wybranego filtra.
+- EIT może korygować godziny audycji bez utraty opisu; różniące się dane EIT są dostępne w podglądzie, a opis bieżącego kanału nie pokazuje zbędnego przycisku „Oglądaj”.
+- Długie OK na kanale umożliwia uruchomienie lub zamknięcie bufora i nagrywanie; dodano ustawienia ochrony nagrań oraz informacji o zastąpieniu bufora.
+- Opcjonalne grupowanie zapisu timeshiftu oraz wydzielanie audycji z nowych nagrań do osobnego nagrania z zachowaniem oryginału.
+- Pobieranie nagrań z dekodera na komputer bez nadpisywania istniejących plików.
+- Poprawiono ponawianie odtwarzania bez obrazu, wznawianie timeshiftu po powrocie nośnika, zapis metadanych i eksport nagrań oraz zawijanie przycisków EPG.
+- Znany problem: głośność pilota Xiaomi może dodatkowo zmieniać głośność Windows.
+
 ## 0.7.8
 
 - Opis bieżącej audycji oferuje wybór dźwięku i napisów oraz menu PiP. Wybraną ścieżkę napisów aplikacja przywraca po przewijaniu timeshiftu podczas bieżącej sesji.

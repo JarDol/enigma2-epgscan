@@ -15,6 +15,9 @@ class SettingsBackupTest {
             username = "root",
             password = "tajne",
             tsMin = 45,
+            tsWriteBatch = 262144,
+            bgProtectAll = true,
+            bgProtectEvent = false,
             tsDir = "D:\\timeshift",
             windowMode = WindowMode.FULLSCREEN,
             universalRemoteBindings = "OK=K:13",
@@ -29,6 +32,9 @@ class SettingsBackupTest {
         assertEquals("192.168.1.30", restored.host)
         assertEquals("C:\\ts", restored.tsDir)
         assertEquals(45, restored.tsMin)
+        assertEquals(262144, restored.tsWriteBatch)
+        assertTrue(restored.bgProtectAll)
+        assertFalse(restored.bgProtectEvent)
         assertEquals(WindowMode.FULLSCREEN, restored.windowMode)
         assertEquals("OK=K:13", restored.universalRemoteBindings)
         assertEquals(setOf("b1", "b2"), restored.hiddenBouquets)
@@ -58,6 +64,8 @@ class SettingsBackupTest {
             .put("user", "admin")
             .put("epgEventSec", 15)
             .put("bannerSec", 8)
+            .put("tsWriteBatchBytes", 524288)
+            .put("bgProtectAll", true)
             .put("invertUpDown", true)
             .put("startChannel", "1:0:19:1:1:1:C00000:0:0:0:")
             .put("hiddenBouquets", JSONArray(listOf("x")))
@@ -68,11 +76,13 @@ class SettingsBackupTest {
         assertEquals("admin", restored.username)
         assertEquals(15, restored.actionDialogSec)
         assertEquals(8, restored.bannerSec)
+        assertEquals(524288, restored.tsWriteBatch)
+        assertTrue(restored.bgProtectAll)
         assertTrue(restored.invertUpDown)
         assertEquals("1:0:19:1:1:1:C00000:0:0:0:", restored.startChannelRef)
         assertEquals(setOf("x"), restored.hiddenBouquets)
         assertEquals("", restored.tsDir)
-        assertEquals(6, count)
+        assertEquals(8, count)
     }
 
     @Test

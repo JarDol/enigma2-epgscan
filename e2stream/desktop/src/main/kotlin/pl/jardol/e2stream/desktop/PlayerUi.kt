@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +32,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -727,6 +731,8 @@ internal data class QuickPick(
     val onLongSelect: ((Int) -> Unit)? = null,
     /** Przezroczyste tło jak na pasku kanału — dla list nakładanych na obraz. */
     val translucentBackground: Boolean = false,
+    /** Akcje EPG mogą się zawijać w wiersze zamiast zajmować osobne pozycje listy. */
+    val wrapOptions: Boolean = false,
     val onSelect: (Int) -> Unit,
 )
 
@@ -761,6 +767,7 @@ internal fun VolumeOsd(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun QuickPickDialog(
     pick: QuickPick,
     colors: androidx.compose.material3.ColorScheme,
@@ -804,54 +811,77 @@ internal fun QuickPickDialog(
                     val rowOf = remember(pick.headers) {
                         { index: Int -> index + pick.headers.keys.count { it <= index } }
                     }
-                    LaunchedEffect(pick.selected) {
-                        if (pick.selected in pick.options.indices) listState.animateScrollToItem((rowOf(pick.selected) - 2).coerceAtLeast(0))
+                    LaunchedEffect(pick.selected, pick.wrapOptions) {
+                        if (!pick.wrapOptions && pick.selected in pick.options.indices) {
+                            listState.animateScrollToItem((rowOf(pick.selected) - 2).coerceAtLeast(0))
+                        }
                     }
-                    LazyColumn(
-                        Modifier.weight(1f, fill = false),
-                        state = listState,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        pick.options.forEachIndexed { index, option ->
-                            pick.headers[index]?.let { header ->
-                                item(key = "h$index") {
-                                    Text(
-                                        header,
-                                        modifier = Modifier.padding(start = 8.dp, top = 10.dp),
-                                        color = colors.primary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                    )
+                    if (pick.wrapOptions) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            pick.options.forEachIndexed { index, option ->
+                                val onClick = { onSelect(index) }
+                                if (index == pick.selected) {
+                                    Button(onClick = onClick, modifier = Modifier.widthIn(max = 300.dp)) {
+                                        Text(option, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp * scale)
+                                    }
+                                } else {
+                                    OutlinedButton(onClick = onClick, modifier = Modifier.widthIn(max = 300.dp)) {
+                                        Text(option, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp * scale)
+                                    }
                                 }
                             }
-                            item(key = index) {
-                                val isSelected = index == pick.selected
-                                val textColor = if (isSelected) colors.onPrimaryContainer else colors.onSurface
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .background(if (isSelected) colors.primaryContainer else Color.Transparent, RoundedCornerShape(10.dp))
-                                        .clickable { onSelect(index) }
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val iconChannel = pick.iconChannels.getOrNull(index)
-                                    if (iconChannel != null && pick.iconStyle != PiconStyle.OFF) {
-                                        val image by produceState<ImageBitmap?>(null, iconChannel, piconVersion) {
-                                            value = withContext(Dispatchers.IO) { Picons.image(iconChannel) }
-                                        }
-                                        ChannelIcon(image, pick.iconStyle == PiconStyle.WITH_LOGO, 80.dp * pick.iconScale, 48.dp * pick.iconScale)
-                                        androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.weight(1f, fill = false),
+                            state = listState,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            pick.options.forEachIndexed { index, option ->
+                                pick.headers[index]?.let { header ->
+                                    item(key = "h$index") {
+                                        Text(
+                                            header,
+                                            modifier = Modifier.padding(start = 8.dp, top = 10.dp),
+                                            color = colors.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                        )
                                     }
-                                    Column(Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(option, modifier = Modifier.weight(1f, fill = false), color = textColor, fontSize = 20.sp * scale, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            pick.badges.getOrNull(index)?.let { PlaybackBadgeView(it, scale) }
+                                }
+                                item(key = index) {
+                                    val isSelected = index == pick.selected
+                                    val textColor = if (isSelected) colors.onPrimaryContainer else colors.onSurface
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .background(if (isSelected) colors.primaryContainer else Color.Transparent, RoundedCornerShape(10.dp))
+                                            .clickable { onSelect(index) }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val iconChannel = pick.iconChannels.getOrNull(index)
+                                        if (iconChannel != null && pick.iconStyle != PiconStyle.OFF) {
+                                            val image by produceState<ImageBitmap?>(null, iconChannel, piconVersion) {
+                                                value = withContext(Dispatchers.IO) { Picons.image(iconChannel) }
+                                            }
+                                            ChannelIcon(image, pick.iconStyle == PiconStyle.WITH_LOGO, 80.dp * pick.iconScale, 48.dp * pick.iconScale)
+                                            androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
                                         }
-                                        pick.subtitles.getOrNull(index)?.let {
-                                            Text(it, color = textColor.copy(alpha = 0.75f), fontSize = 15.sp * scale, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        pick.details.getOrNull(index)?.let {
-                                            Text(it, color = textColor.copy(alpha = 0.75f), fontSize = 15.sp * scale, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Column(Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(option, modifier = Modifier.weight(1f, fill = false), color = textColor, fontSize = 20.sp * scale, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                pick.badges.getOrNull(index)?.let { PlaybackBadgeView(it, scale) }
+                                            }
+                                            pick.subtitles.getOrNull(index)?.let {
+                                                Text(it, color = textColor.copy(alpha = 0.75f), fontSize = 15.sp * scale, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            pick.details.getOrNull(index)?.let {
+                                                Text(it, color = textColor.copy(alpha = 0.75f), fontSize = 15.sp * scale, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
                                     }
                                 }

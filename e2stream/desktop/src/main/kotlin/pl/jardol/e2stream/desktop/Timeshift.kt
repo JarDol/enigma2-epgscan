@@ -5,6 +5,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -18,6 +19,10 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 internal fun monotonicMs(): Long = System.nanoTime() / 1_000_000
@@ -54,6 +59,8 @@ internal class TimeshiftBuffer(
     private val clock: () -> Long = ::monotonicMs,
     private val reserveBytes: Long = RESERVE,
     private val freeBytes: () -> Long = { dir.usableSpace },
+    private val writeBatchBytes: Int = 0,
+    private val openOutput: (File) -> OutputStream = { FileOutputStream(it) },
 ) : Closeable {
     private class Segment(val file: File, val start: Long, val wall: Long) {
         @Volatile var length = 0L
@@ -63,10 +70,15 @@ internal class TimeshiftBuffer(
     private val lock = Object()
     private var closed = false
     private var lastSpaceCheck = Long.MIN_VALUE
-    private var output: FileOutputStream? = null
+    private var output: OutputStream? = null
     private var nextIndex = 0
     private val pending = ByteArray(PACKET)
     private var pendingLength = 0
+    private var batch: ByteArray? = null
+    private var batchUsed = 0
+    private var batchExecutor: ScheduledExecutorService? = null
+    private var batchTask: ScheduledFuture<*>? = null
+    private var batchGeneration = 0L
 
     @Volatile var total = 0L
         private set
@@ -92,7 +104,10 @@ internal class TimeshiftBuffer(
         var firstWall = Long.MAX_VALUE
         var lastWall = 0L
         val failedPaths = mutableListOf<String>()
+        val segments = mutableListOf<RecordedSegment>()
     }
+
+    internal data class RecordedSegment(val name: String, val startWall: Long, val endWall: Long)
 
     internal data class RecordingResult(
         val dir: File,
@@ -102,6 +117,7 @@ internal class TimeshiftBuffer(
         val endWall: Long,
         val reason: String,
         val failedPaths: List<String>,
+        val segments: List<RecordedSegment>,
     )
 
     @Volatile private var recording: Recording? = null
@@ -161,11 +177,7 @@ internal class TimeshiftBuffer(
                     pendingLength = end - position
                     System.arraycopy(bytes, position, pending, 0, pendingLength)
                 }
-            } catch (e: IOException) {
-                if (recording != null) finishLocked("błąd zapisu bufora")
-                failed = e.message ?: e.toString()
-                AppLog.i("timeshift: błąd zapisu — bufor wyłączony ($failed)")
-            }
+            } catch (e: IOException) { failWrite(e) }
             lock.notifyAll()
         }
     }
@@ -177,7 +189,7 @@ internal class TimeshiftBuffer(
 
     private fun writeRaw(bytes: ByteArray, offset: Int, length: Int) {
         recording?.let { rec ->
-            val pending = recordingPendingBytes(rec.fromWall, rec.untilWall)
+            val pending = recordingPendingBytes(rec.fromWall, rec.untilWall) + batchUsed
             val remaining = (rec.maxBytes - rec.bytes).coerceAtLeast(0)
             if (pending > remaining || length.toLong() > remaining - pending) {
                 finishLocked("osiągnięto limit miejsca na nagrania")
@@ -186,12 +198,70 @@ internal class TimeshiftBuffer(
         val now = clock()
         val current = segments.lastOrNull()
         if (current == null || output == null || now - current.wall >= 60_000) rotate(now)
-        output!!.write(bytes, offset, length)
+        val limit = writeBatchBytes.takeIf { it in WRITE_BATCH_OPTIONS }?.let { it / PACKET * PACKET } ?: 0
+        if (limit == 0) {
+            writeDirect(bytes, offset, length)
+        } else {
+            val target = batch ?: ByteArray(limit).also { batch = it }
+            var position = offset
+            val end = offset + length
+            while (position < end) {
+                if (batchUsed == 0) scheduleBatchFlush()
+                val count = minOf(end - position, limit - batchUsed)
+                System.arraycopy(bytes, position, target, batchUsed, count)
+                batchUsed += count
+                position += count
+                if (batchUsed == limit) flushBatch()
+            }
+        }
+    }
+
+    private fun writeDirect(bytes: ByteArray, offset: Int, length: Int) {
+        (output ?: throw IOException("Brak pliku zapisu bufora")).write(bytes, offset, length)
         segments.last().length += length
         total += length
     }
 
+    private fun scheduleBatchFlush() {
+        if (batchTask != null || closed) return
+        val executor = batchExecutor ?: Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "timeshift-partia").apply { isDaemon = true }
+        }.also { batchExecutor = it }
+        val generation = ++batchGeneration
+        batchTask = executor.schedule({
+            synchronized(lock) {
+                if (generation != batchGeneration || closed || batchUsed == 0) return@synchronized
+                batchTask = null
+                try { flushBatch() } catch (e: IOException) { failWrite(e) }
+                lock.notifyAll()
+            }
+        }, 500, TimeUnit.MILLISECONDS)
+    }
+
+    private fun flushBatch() {
+        if (batchUsed == 0) return
+        batchGeneration++
+        batchTask?.cancel(false)
+        batchTask = null
+        val data = batch ?: throw IOException("Brak partii zapisu bufora")
+        val count = batchUsed
+        writeDirect(data, 0, count)
+        batchUsed = 0
+        lock.notifyAll()
+    }
+
+    private fun failWrite(e: IOException) {
+        failed = e.message ?: e.toString()
+        batchUsed = 0
+        batchGeneration++
+        batchTask?.cancel(false)
+        batchTask = null
+        if (recording != null) finishLocked("błąd zapisu bufora")
+        AppLog.i("timeshift: błąd zapisu — bufor wyłączony ($failed)")
+    }
+
     private fun rotate(now: Long) {
+        flushBatch()
         recording?.let { rec ->
             val pending = segments.filter { segmentEnd(it) > rec.fromWall }.sumOf { it.length }
             when {
@@ -201,7 +271,7 @@ internal class TimeshiftBuffer(
         }
         runCatching { output?.close() }
         val file = File(dir, "$session${nextIndex++}.ts")
-        output = FileOutputStream(file)
+        output = openOutput(file)
         segments += Segment(file, total, now)
         if (recording != null) createRecoveryMarker(file)
         while (segments.size > maxOf(2, maxMin + 1)) dropOldest()
@@ -266,6 +336,7 @@ internal class TimeshiftBuffer(
         }
         recoveryMarker(segment.file).delete()
         rec.files++
+        rec.segments += RecordedSegment(target.name, segment.wall, end)
         rec.bytes += segment.length
         rec.firstWall = minOf(rec.firstWall, segment.wall)
         rec.lastWall = maxOf(rec.lastWall, end)
@@ -277,6 +348,7 @@ internal class TimeshiftBuffer(
      */
     fun startRecording(dir: File, fromWall: Long, untilWall: Long, maxBytes: Long, onFinished: (RecordingResult) -> Unit): Boolean =
         synchronized(lock) {
+            try { flushBatch() } catch (e: IOException) { failWrite(e); return false }
             if (closed || recording != null || segments.isEmpty() || failed != null ||
                 maxBytes <= 0 || recordingPendingBytes(fromWall, untilWall) > maxBytes
             ) return false
@@ -301,12 +373,15 @@ internal class TimeshiftBuffer(
 
     /** Koniec nagrania teraz: wszystkie kawałki z zakresu trafiają do nagrania, bufor zaczyna od nowa. */
     fun stopRecording(reason: String) = synchronized(lock) {
-        if (recording != null) finishLocked(reason)
+        if (recording != null) {
+            try { flushBatch(); finishLocked(reason) } catch (e: IOException) { failWrite(e) }
+        }
         lock.notifyAll()
     }
 
     private fun finishLocked(reason: String) {
         val rec = recording ?: return
+        flushBatch()
         runCatching { output?.close() }
         output = null
         pendingLength = 0
@@ -320,7 +395,7 @@ internal class TimeshiftBuffer(
         segments.clear()
         trimmed = false
         recording = null
-        val result = RecordingResult(rec.dir, rec.files, rec.bytes, rec.firstWall, rec.lastWall, reason, rec.failedPaths.toList())
+        val result = RecordingResult(rec.dir, rec.files, rec.bytes, rec.firstWall, rec.lastWall, reason, rec.failedPaths.toList(), rec.segments.toList())
         AppLog.i("nagranie: koniec (${result.reason}) — ${result.files} kawałków, ${result.bytes / 1_000_000} MB")
         runCatching { rec.onFinished(result) }.onFailure { AppLog.i("nagranie: błąd zapisu informacji (${it.message})") }
     }
@@ -455,10 +530,13 @@ internal class TimeshiftBuffer(
     /** Koniec bufora: pliki skasowane w tle. */
     override fun close() = synchronized(lock) {
         if (closed) return
+        try { flushBatch() } catch (e: IOException) { failWrite(e) }
         closed = true
         if (recording != null) finishLocked("zmiana kanału albo wyjście")
         runCatching { output?.close() }
         output = null
+        batchExecutor?.shutdownNow()
+        batchExecutor = null
         segments.clear()
         total = 0
         pendingLength = 0
@@ -469,6 +547,7 @@ internal class TimeshiftBuffer(
 
     companion object {
         const val PACKET = 188
+        val WRITE_BATCH_OPTIONS = listOf(0, 256 * 1024, 512 * 1024, 1024 * 1024)
         private const val SYNC = 0x47.toByte()
 
         /** Zapas wolnego miejsca, którego bufor nie rusza. */
@@ -537,6 +616,20 @@ internal class TimeshiftBuffer(
             val free = runCatching { dir.mkdirs(); dir.usableSpace }.getOrDefault(0L)
             val usable = free - maxOf(RESERVE, free / 10)
             return if (usable <= 0) 0 else (usable / (MB_PER_MIN * 1_000_000)).toInt()
+        }
+
+        /** Sprawdza zapis na skonfigurowanym nośniku bez naruszania danych użytkownika. */
+        internal fun storageWritable(dir: File, reserveBytes: Long = RESERVE, freeBytes: () -> Long = { dir.usableSpace }): Boolean {
+            return try {
+                if (!dir.exists() && !dir.mkdirs()) return false
+                if (!dir.isDirectory || !dir.canWrite() || freeBytes() < reserveBytes) return false
+                val probe = File(dir, ".e2stream-write-${UUID.randomUUID()}")
+                probe.createNewFile() && probe.delete()
+            } catch (_: IOException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
         }
 
         /** Kasuje w tle pliki nieaktywnych sesji w tym katalogu. */

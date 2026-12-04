@@ -8,6 +8,59 @@ import kotlin.io.path.createTempDirectory
 
 class WindowsFeaturesTest {
     @Test
+    fun eitCorrectionPreservesDescriptionAndOffersAlternative() {
+        val now = System.currentTimeMillis() / 1000
+        val original = EpgEvent(1, now - 60, 1200, "Audycja", "Krótki", "Pełny opis", "1:0:1:A:", "")
+        val eit = original.copy(begin = original.begin + 90, duration = 1300, shortDesc = "", longDesc = "")
+        val dir = createTempDirectory("eit-epg").toFile()
+        try {
+            val repo = EpgRepository(EpgStore(dir))
+            repo.store.write(original.sref, listOf(original))
+            repo.applyEit(original.sref, "", listOf(EitEvent(eit.id, eit.begin, eit.duration, eit.title, eit.shortDesc, eit.longDesc)), false)
+            assertEquals(original, repo.cached(original.sref)!!.single())
+            assertEquals(eit, repo.eitAlternative(original.sref, original, now))
+            repo.applyEit(original.sref, "", listOf(EitEvent(eit.id, eit.begin, eit.duration, eit.title, eit.shortDesc, eit.longDesc)), true)
+            val corrected = repo.cached(original.sref)!!.single()
+            assertEquals(eit.begin, corrected.begin)
+            assertEquals(eit.duration, corrected.duration)
+            assertEquals(original.longDesc, corrected.longDesc)
+            assertEquals(corrected, repo.store.read(original.sref)!!.second.single())
+            assertEquals(null, EitEpg.alternative(eit, listOf(eit), now))
+        } finally {
+            dir.listFiles()?.forEach { it.delete() }
+            dir.delete()
+        }
+    }
+
+    @Test
+    fun eitHandlesDifferentAndExpiredProgrammesWithoutLosingCachedEpg() {
+        val now = System.currentTimeMillis() / 1000
+        val base = EpgEvent(1, now - 300, 1200, "Pierwsza", "Opis", "", "1:0:1:A:", "")
+        val different = base.copy(id = 2, begin = base.begin + 120, title = "Inna")
+        val dir = createTempDirectory("eit-edge").toFile()
+        try {
+            val repo = EpgRepository(EpgStore(dir))
+            repo.store.write(base.sref, listOf(base))
+            fun asEit(event: EpgEvent) = EitEvent(event.id, event.begin, event.duration, event.title, event.shortDesc, event.longDesc)
+            repo.applyEit(base.sref, "", listOf(asEit(different)), false)
+            assertEquals(base, repo.nowNext(base.sref, now).first)
+            assertEquals(different, repo.eitAlternative(base.sref, base, now))
+            repo.applyEit(base.sref, "", listOf(asEit(different)), true)
+            assertEquals(different, repo.cached(base.sref)!!.single())
+            val expired = different.copy(begin = now - 2000, duration = 100)
+            repo.applyEit(base.sref, "", listOf(asEit(expired)), true)
+            assertEquals(different, repo.store.read(base.sref)!!.second.single())
+            assertNull(repo.eitAlternative(base.sref, different, now))
+            val noEpg = EpgRepository(EpgStore(dir.resolve("other")))
+            noEpg.applyEit(base.sref, "", listOf(asEit(different)), false)
+            assertEquals(different, noEpg.nowNext(base.sref, now).first)
+        } finally {
+            dir.listFiles()?.forEach { file -> file.listFiles()?.forEach { it.delete() }; file.delete() }
+            dir.delete()
+        }
+    }
+
+    @Test
     fun historyMovesChannelToFrontWithoutDuplicates() {
         var json = "[]"
         json = ChannelHistory.push(json, HistoryEntry("1:0:1:A:", "TVP 1", "b1"))

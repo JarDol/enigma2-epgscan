@@ -1,5 +1,6 @@
 package pl.jardol.e2stream.desktop
 
+import pl.jardol.e2stream.desktop.LocalRecordings.RecordingExtract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -207,11 +208,19 @@ fun main() {
             var recStack by remember { mutableStateOf<List<String>>(emptyList()) }
             var recRows by remember { mutableStateOf<Map<String, Recording>>(emptyMap()) }
             var playingRecording by remember { mutableStateOf<Recording?>(null) }
+            var tsRecoveryChannel by remember { mutableStateOf<Channel?>(null) }
             /** Spis audycji odtwarzanego nagrania lokalnego (przytrzymane OK — lista, skok). */
             var recordingProgrammes by remember { mutableStateOf<List<RecProgramme>>(emptyList()) }
             val recPositions = remember { RecordingPositions() }
             var timeshift by remember { mutableStateOf<TimeshiftSession?>(null) }
-            val backgroundBuffers = remember { BackgroundBuffers<BackgroundTimeshift> { it.session.buffer.isRecording || it.pip != null } }
+            var activeRecordings by remember { mutableStateOf<Map<String, ActiveRecording>>(emptyMap()) }
+            val backgroundBuffers = remember {
+                BackgroundBuffers<BackgroundTimeshift> { background ->
+                    val active = activeRecordings[serviceKey(background.channel.ref)]?.takeIf { it.session === background.session }
+                    protectedBackground(background.pip != null, background.session.buffer.isRecording,
+                        active?.kind, config.bgProtectAll, config.bgProtectEvent)
+                }
+            }
             var pipWindows by remember { mutableStateOf<List<BackgroundTimeshift>>(emptyList()) }
             val screenAwake = remember { WindowsDisplayAwake() }
             fun bufferedChannelKeys(): Set<String> = buildSet {
@@ -253,7 +262,6 @@ fun main() {
             val volumeKeyIds = remember { AtomicReference<Set<String>>(emptySet()) }
             val volumeHidCommands = remember { AtomicReference<Set<Int>>(emptySet()) }
             val systemKeysMode = remember { AtomicReference("remote") }
-            var activeRecordings by remember { mutableStateOf<Map<String, ActiveRecording>>(emptyMap()) }
             var recordingStarts by remember { mutableIntStateOf(0) }
             val recordingStartMutex = remember { kotlinx.coroutines.sync.Mutex() }
             val captureActive = remember { AtomicBoolean(false) }
@@ -607,7 +615,10 @@ fun main() {
                 }
             }
 
-            fun backgroundLimit(): Int = minOf(3, config.bgCount + pipWindows.size)
+            fun backgroundLimit(): Int {
+                val occupied = backgroundBuffers.snapshot().count { it.second.pip != null || it.second.session.buffer.isRecording }
+                return minOf(3, maxOf(config.bgCount + pipWindows.size, occupied))
+            }
 
             fun closePipPlayer(background: BackgroundTimeshift) {
                 val player = background.pip ?: return
@@ -619,6 +630,12 @@ fun main() {
             fun closeBackground(background: BackgroundTimeshift) {
                 closePipPlayer(background)
                 closeBuffer(background.session)
+            }
+
+            fun evictBackground(background: BackgroundTimeshift) {
+                if (config.bgReplaceMsg) status = "Zamknięto bufor ${background.channel.name}" +
+                    if (background.session.buffer.isRecording) " — nagranie zostanie zapisane." else "."
+                closeBackground(background)
             }
 
             fun closeTimeshift(preserveRecording: Boolean = false): Boolean {
@@ -638,9 +655,11 @@ fun main() {
                 timeshift = null
                 tsPendingTarget = null
                 if (keep) {
-                    backgroundBuffers.park(serviceKey(channel!!.ref), BackgroundTimeshift(channel, ts!!), pipWindows.size).forEach(::closeBackground)
+                    val retained = backgroundBuffers.snapshot().count { it.second.pip != null || it.second.session.buffer.isRecording }
+                    val limit = minOf(3, maxOf(backgroundLimit(), retained + 1))
+                    backgroundBuffers.park(serviceKey(channel!!.ref), BackgroundTimeshift(channel, ts!!), limit).forEach(::closeBackground)
                 } else ts?.let(::closeBuffer)
-                val removed = if (preserveRecording) backgroundBuffers.trim(pipWindows.size) else backgroundBuffers.drain()
+                val removed = if (preserveRecording) backgroundBuffers.trim(backgroundLimit()) else backgroundBuffers.drain()
                 removed.forEach(::closeBackground)
                 return true
             }
@@ -648,7 +667,7 @@ fun main() {
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(2_000)
-                    backgroundBuffers.trim(backgroundLimit()).forEach(::closeBackground)
+                    backgroundBuffers.trim(backgroundLimit()).forEach(::evictBackground)
                     for ((key, background) in backgroundBuffers.snapshot()) {
                         val failure = background.session.buffer.failed
                         val lowSpace = withContext(Dispatchers.IO) {
@@ -763,14 +782,18 @@ fun main() {
                     if (playingChannel?.ref != channel.ref) return@launch
                     val events = listOfNotNull(now, next)
                     val persist = config.eitReplace
-                    val changes = withContext(Dispatchers.IO) { epgRepo.applyEit(channel.ref, channel.name, events, persist) }
+                    val (changes, current) = withContext(Dispatchers.IO) {
+                        val changes = epgRepo.applyEit(channel.ref, channel.name, events, persist)
+                        changes to epgRepo.nowNext(channel.ref).first
+                    }
+                    if (playingChannel?.ref != channel.ref) return@launch
                     for ((old, new) in changes) {
                         logInfo(
                             "EIT: ${channel.name} – " + if (old == null) "nowa audycja ${new.title} ${EpgTime.range(new.begin, new.end)}"
                             else "zmiana: ${old.title} ${EpgTime.range(old.begin, old.end)} → ${new.title} ${EpgTime.range(new.begin, new.end)}",
                         )
                     }
-                    now?.let { event ->
+                    current?.let { event ->
                         nowEvents = nowEvents + (serviceKey(channel.ref) to NowEvent(event.title, event.begin, event.end))
                     }
                     eitVersion++
@@ -859,9 +882,11 @@ fun main() {
                     }
                     if (oldChannel != null && config.tsMin > 0 && (config.bgCount > 0 || keepOldForPip || old.buffer.isRecording) && old.buffer.failed == null) {
                         old.buffer.maxMin = if (config.bgBufMin < 0) config.tsMin else minOf(config.bgBufMin, config.tsMin)
-                        val limit = minOf(3, backgroundLimit() + if (keepOldForPip) 1 else 0)
+                        val retained = backgroundBuffers.snapshot().count { it.second.pip != null || it.second.session.buffer.isRecording }
+                        val required = retained + if (old.buffer.isRecording || keepOldForPip) 1 else 0
+                        val limit = minOf(3, maxOf(backgroundLimit() + if (keepOldForPip) 1 else 0, required))
                         backgroundBuffers.park(serviceKey(oldChannel.ref), BackgroundTimeshift(oldChannel, old), limit)
-                            .forEach(::closeBackground)
+                            .forEach(::evictBackground)
                     } else closeBuffer(old)
                 }
                 try {
@@ -882,7 +907,7 @@ fun main() {
                         it.buffer.maxMin = config.tsMin
                     } ?: if (config.tsMin <= 0) null else runCatching {
                         TimeshiftSession(
-                            TimeshiftBuffer(TimeshiftBuffer.dirFor(config), config.tsMin),
+                            TimeshiftBuffer(TimeshiftBuffer.dirFor(config), config.tsMin, writeBatchBytes = config.tsWriteBatch),
                             url,
                             TimeshiftSession.basicAuth(config),
                             eit?.let { reader -> reader::feed },
@@ -956,12 +981,12 @@ fun main() {
                 val created = background == null
                 if (created) {
                     if (backgroundBuffers.snapshot().size >= 3) {
-                        val victim = backgroundBuffers.snapshot().firstOrNull { !it.second.session.buffer.isRecording && it.second.pip == null }
+                        val victim = backgroundBuffers.oldestUnprotected()
                         if (victim == null) {
                             status = "Brak wolnego bufora: pozostałe kanały nagrywają się lub są w PiP."
                             return
                         }
-                        backgroundBuffers.take(victim.first)?.let(::closeBackground)
+                        backgroundBuffers.take(victim.first)?.let(::evictBackground)
                     }
                     try {
                         val sid = serviceSid(channel.ref)
@@ -975,7 +1000,7 @@ fun main() {
                         background = BackgroundTimeshift(
                             channel,
                             TimeshiftSession(
-                                TimeshiftBuffer(TimeshiftBuffer.dirFor(config), length),
+                                TimeshiftBuffer(TimeshiftBuffer.dirFor(config), length, writeBatchBytes = config.tsWriteBatch),
                                 DecoderClient(config).streamUrl(channel),
                                 TimeshiftSession.basicAuth(config),
                                 fixer = fixer,
@@ -1069,6 +1094,7 @@ fun main() {
             }
 
             fun selectChannel(channel: Channel) {
+                tsRecoveryChannel = null
                 val pip = pipWindows.firstOrNull { serviceKey(it.channel.ref) == serviceKey(channel.ref) }
                 if (pip != null && playingChannel != null && playingRecording == null) swapPip(pip)
                 else startChannel(channel)
@@ -1852,6 +1878,7 @@ fun main() {
                     val failure = ts.buffer.failed
                     val channel = playingChannel
                     if (failure != null) {
+                        tsRecoveryChannel = channel?.takeIf { config.tsMin > 0 }
                         closeTimeshift(preserveRecording = true)
                         status = "Timeshift wyłączony: $failure"
                         if (channel != null) runCatching { session.startLabel = "wznowienie"; session.play(DecoderClient(config).streamUrl(channel), config) }
@@ -1862,6 +1889,27 @@ fun main() {
                     ) {
                         timeshiftPlay(TimeshiftTarget.At(ts.buffer.oldestWall + 10_000, clampedToOldest = true))
                         status = "Bufor timeshiftu pełny — odtwarzanie od najstarszego miejsca."
+                    }
+                }
+            }
+
+            LaunchedEffect(tsRecoveryChannel?.ref, playingChannel?.ref, playingRecording?.path, timeshift, config.tsMin, config.tsDir) {
+                val channel = tsRecoveryChannel ?: return@LaunchedEffect
+                while (tsRecoveryChannel?.ref == channel.ref) {
+                    if (playingChannel?.ref != channel.ref || playingRecording != null || timeshift != null || config.tsMin <= 0) {
+                        tsRecoveryChannel = null
+                        break
+                    }
+                    delay(2_000)
+                    val storage = TimeshiftBuffer.dirFor(config)
+                    val writable = withContext(Dispatchers.IO) { TimeshiftBuffer.storageWritable(storage) }
+                    if (writable && tsRecoveryChannel?.ref == channel.ref &&
+                        playingChannel?.ref == channel.ref && timeshift == null && playingRecording == null
+                    ) {
+                        tsRecoveryChannel = null
+                        logInfo("timeshift: nośnik znów dostępny — wznawiam bufor")
+                        selectChannel(channel)
+                        break
                     }
                 }
             }
@@ -2493,18 +2541,27 @@ fun main() {
                             onPlay = onPlay, playbackActions = playbackActions)
                     }
                     val actions = buildList<Pair<String, () -> Unit>> {
-                        add(
-                            (if (isCurrent) "Oglądaj" else "Przełącz na kanał") to {
-                                if (isCurrent) {
+                        if (!isCurrent) add(
+                            "Przełącz na kanał" to {
+                                confirmEpgAction("Przełączyć kanał?", channel.name, "Przełącz", reopen) {
                                     showChannelList = false
-                                } else {
-                                    confirmEpgAction("Przełączyć kanał?", channel.name, "Przełącz", reopen) {
-                                        showChannelList = false
-                                        if (onPlay != null) onPlay() else selectChannel(channel)
-                                    }
+                                    if (onPlay != null) onPlay() else selectChannel(channel)
                                 }
                             },
                         )
+                        epgRepo.eitAlternative(channel.ref, event, now)?.let { alternative ->
+                            add("EPG EIT" to {
+                                quickPick = QuickPick(
+                                    title = "${channel.name} — ${alternative.title}",
+                                    options = listOf("Zamknij"),
+                                    selected = 0,
+                                    body = listOf(EpgTime.dayAndRange(alternative.begin, alternative.end), epgDescription(alternative))
+                                        .filter { it.isNotBlank() }.joinToString("\n\n"),
+                                    onBack = reopen,
+                                    fontScale = epgScale,
+                                ) { reopen() }
+                            })
+                        }
                         if (event.end > now) add("Nagraj na dekoderze" to { recordEvent(event, channel, reopen) })
                         if (event.begin > now) {
                             if (scheduled != null) {
@@ -2552,6 +2609,7 @@ fun main() {
                         body = listOf(header, epgDescription(event)).filter { it.isNotBlank() }.joinToString("\n\n"),
                         onBack = onBack,
                         fontScale = epgScale,
+                        wrapOptions = true,
                     ) { actions[it].second() }
                 }
             }
@@ -3018,15 +3076,17 @@ fun main() {
                     val maxMs = current.recMaxH.coerceIn(1, 6) * 3_600_000L
                     val start = maxOf(fromWall, ts.buffer.oldestWall)
                     val until = minOf(untilWall, start + maxMs)
+                    val startEvent = withContext(Dispatchers.IO) {
+                        runCatching { epgRepo.nowNext(channel.ref).first }.getOrNull()
+                    }
+                    startEvent?.let { ts.programmes.add(it.title, epgDescription(it), it.begin, it.end) }
                     val info = JSONObject()
                         .put("channel", channel.name)
                         .put("ref", channel.ref)
                         .put("title", title.orEmpty())
                         .put(
                             "description",
-                            withContext(Dispatchers.IO) {
-                                runCatching { epgRepo.nowNext(channel.ref).first?.let(::epgDescription) }.getOrNull()
-                            }.takeIf { title != null }.orEmpty(),
+                            startEvent?.let(::epgDescription).takeIf { title != null }.orEmpty(),
                         )
                         .put("kind", kind)
                         .put("begin", epochOf(start))
@@ -3051,6 +3111,17 @@ fun main() {
                             .put("bytes", result.bytes)
                             .put("end", result.reason)
                             .put("recoveryPaths", org.json.JSONArray(result.failedPaths))
+                            .put("segments", org.json.JSONArray().apply {
+                                result.segments.forEach { segment ->
+                                    put(JSONObject().put("name", segment.name).put("begin", epochOf(segment.startWall)).put("end", epochOf(segment.endWall)))
+                                }
+                            })
+                            .put("events", org.json.JSONArray().apply {
+                                ts.programmes.snapshot().forEach { event ->
+                                    put(JSONObject().put("title", event.title).put("description", event.description)
+                                        .put("begin", event.begin).put("end", event.end))
+                                }
+                            })
                         // Spis audycji (jak na Androidzie): „bufor do teraz” i „do zmiany kanału” — tytuł z godzinami i audycjami
                         if (kind != "audycja" && result.firstWall != Long.MAX_VALUE) {
                             val beginMs = epochOf(result.firstWall)
@@ -3139,12 +3210,40 @@ fun main() {
                 ) { index -> options[index].second() }
             }
 
-            /** Klawisz Menu na nagraniu lokalnym: odtwórz / eksportuj do jednego pliku / usuń. */
+            fun extractRecordingProgramme(recording: Recording, current: DesktopConfig) {
+                scope.launch {
+                    val dir = LocalRecordings.dirOf(current, recording) ?: return@launch
+                    val events = withContext(Dispatchers.IO) { RecordingExtract.available(dir) }
+                    if (events.isEmpty()) {
+                        status = "Brak danych fragmentów audycji dla tego nagrania."
+                        return@launch
+                    }
+                    quickPick = QuickPick(
+                        "Wydziel audycję",
+                        events.map { "${EpgTime.range(it.begin, it.end)}  ${it.title}" },
+                        0,
+                        body = "Powstanie nowe nagranie z pełnych fragmentów; oryginał pozostanie bez zmian.",
+                    ) { index ->
+                        val event = events[index]
+                        scope.launch {
+                            status = "Wydzielanie: ${event.title}…"
+                            val result = withContext(Dispatchers.IO) { runCatching { RecordingExtract.extract(dir, event) } }
+                            status = result.fold({ "Wydzielono: ${event.title}" }, {
+                                AppLog.i("wydzielanie nagrania: ${it.message}")
+                                "Wydzielanie nieudane: ${it.message}"
+                            })
+                            loadLocalRecordings()
+                        }
+                    }
+                }
+            }
+
+            /** Klawisz Menu na nagraniu lokalnym. */
             fun localRecordingActions(recording: Recording) {
                 val current = config
                 quickPick = QuickPick(
                     recording.title,
-                    listOf("Odtwórz", "Eksportuj do jednego pliku .ts", "Usuń"),
+                    listOf("Odtwórz", "Eksportuj do jednego pliku .ts", "Wydziel audycję", "Usuń"),
                     0,
                     body = listOfNotNull(
                         recording.service.takeIf(String::isNotBlank),
@@ -3169,7 +3268,8 @@ fun main() {
                             }
                             status = result.fold({ "Wyeksportowano: ${it.path}" }, { "Eksport nieudany: ${it.message}" })
                         }
-                        2 -> quickPick = QuickPick(
+                        2 -> extractRecordingProgramme(recording, current)
+                        3 -> quickPick = QuickPick(
                             "Usunąć nagranie?",
                             listOf("Usuń", "Anuluj"),
                             1,
@@ -3191,7 +3291,93 @@ fun main() {
                 }
             }
 
+            fun decoderRecordingActions(recording: Recording) {
+                val current = config
+                val destination = LocalRecordings.root(current)
+                quickPick = QuickPick(
+                    recording.title,
+                    listOf("Odtwórz", "Pobierz na komputer"),
+                    0,
+                    body = "Pobrany plik: ${destination.path}",
+                ) { index ->
+                    if (index == 0) {
+                        showChannelList = false
+                        playRecording(recording)
+                    } else scope.launch {
+                        status = "Pobieranie: ${recording.title}…"
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                var last = -1L
+                                DecoderClient(current).downloadRecording(recording, destination) { done, total ->
+                                    val value = if (total > 0) done * 100 / total else done / 10_000_000
+                                    if (value != last) {
+                                        last = value
+                                        val text = if (total > 0) "$value%" else "${done / 1_000_000} MB"
+                                        EventQueue.invokeLater { status = "Pobieranie: $text" }
+                                    }
+                                }
+                            }
+                        }
+                        status = result.fold({ "Pobrano: ${it.path}" }, {
+                            AppLog.i("pobieranie nagrania: ${it.message}")
+                            "Pobieranie nieudane: ${it.message}"
+                        })
+                    }
+                }
+            }
+
             // ---------- Historia, bukiety, nagrania, log — akcje klawiszy i menu ----------
+
+            fun startBackgroundChannel(channel: Channel, record: Boolean, event: NowEvent?) {
+                val key = serviceKey(channel.ref)
+                if (config.tsMin <= 0 || config.bgCount <= 0) {
+                    status = "Włącz timeshift i bufory poprzednich kanałów w ustawieniach."
+                    return
+                }
+                if (backgroundBuffers.snapshot().any { it.first == key } ||
+                    playingChannel?.let { serviceKey(it.ref) == key } == true) {
+                    status = "Kanał już jest odtwarzany lub buforowany."
+                    return
+                }
+                if (backgroundBuffers.snapshot().size >= backgroundLimit()) {
+                    val victim = backgroundBuffers.oldestUnprotected()
+                    if (victim == null) {
+                        status = "Brak wolnego bufora: pozostałe są chronione lub w PiP."
+                        return
+                    }
+                    backgroundBuffers.take(victim.first)?.let(::evictBackground)
+                }
+                val created = try {
+                    val sid = serviceSid(channel.ref)
+                    val fixer = TsStreamFixer(
+                        sid = sid,
+                        cachedPmt = { PmtStore.pmtOrBuilt(sid) },
+                        onPmt = { section -> if (sid > 0) PmtStore.putPmt(sid, section) },
+                        waitForPcr = true,
+                    )
+                    val minutes = if (config.bgBufMin < 0) config.tsMin else minOf(config.bgBufMin, config.tsMin)
+                    BackgroundTimeshift(channel, TimeshiftSession(
+                        TimeshiftBuffer(TimeshiftBuffer.dirFor(config), minutes, writeBatchBytes = config.tsWriteBatch),
+                        DecoderClient(config).streamUrl(channel), TimeshiftSession.basicAuth(config), fixer = fixer,
+                    ))
+                } catch (e: Exception) {
+                    status = "Nie można uruchomić bufora: ${e.message}"
+                    AppLog.i(status)
+                    return
+                }
+                backgroundBuffers.park(key, created, backgroundLimit()).forEach(::evictBackground)
+                status = "Uruchamianie bufora: ${channel.name}."
+                if (record) scope.launch {
+                    val ready = withContext(Dispatchers.IO) {
+                        created.session.buffer.await(0, 10_000) { created.session.buffer.failed != null }
+                    }
+                    if (backgroundBuffers.snapshot().none { it.second === created }) {
+                        status = "Bufor kanału nie jest już dostępny."
+                    } else if (!ready) {
+                        status = "Bufor kanału nie otrzymał danych: ${created.session.buffer.failed ?: "limit czasu"}."
+                    } else pickRecording(created, event)
+                }
+            }
 
             fun showListChannelEvent(
                 channel: Channel,
@@ -3212,7 +3398,15 @@ fun main() {
                         playingRecording == null && playingChannel?.let { playing -> serviceKey(playing.ref) == key } == true
                     }
                     val buffer = background?.session ?: mainBuffer
-                    val extraActions = (if (buffer == null) emptyList() else {
+                    val isCurrentChannel = playingRecording == null && playingChannel?.let { serviceKey(it.ref) == key } == true
+                    val extraActions = (if (buffer == null) {
+                        if (isCurrentChannel) emptyList() else listOf(
+                            "Włącz bufor" to { startBackgroundChannel(channel, false, null) },
+                            "Nagraj kanał" to {
+                                startBackgroundChannel(channel, true, current?.let { NowEvent(it.title, it.begin, it.end) })
+                            },
+                        )
+                    } else {
                         val active = activeRecordings[key]?.takeIf { it.session === buffer }
                         val action: () -> Unit = {
                             val stillAvailable = if (background != null) {
@@ -3226,7 +3420,19 @@ fun main() {
                                 pickRecording(background, current?.let { NowEvent(it.title, it.begin, it.end) })
                             }
                         }
-                        listOf((if (active != null) "Zatrzymaj nagrywanie" else "Nagraj z bufora") to action)
+                        listOf((if (active != null) "Zatrzymaj nagrywanie" else "Nagraj z bufora") to action) +
+                            if (background != null && background.pip == null) listOf("Wyłącz bufor" to {
+                                quickPick = QuickPick(
+                                    "Wyłączyć bufor?",
+                                    listOf("Wyłącz", "Anuluj"),
+                                    1,
+                                    body = if (buffer.buffer.isRecording) "Trwające nagranie zostanie zakończone i zapisane." else channel.name,
+                                ) { choice ->
+                                    if (choice == 0 && backgroundBuffers.snapshot().any { it.first == key && it.second === background }) {
+                                        backgroundBuffers.take(key)?.let(::closeBackground)
+                                    }
+                                }
+                            }) else emptyList()
                     }) + listOfNotNull(
                         channelPipAction(
                             config.pipEnabled,
@@ -3840,6 +4046,14 @@ fun main() {
                             restartPlayback()
                         }
                     },
+                    SettingItem.Toggle(
+                        "Nie usuwaj przeplotu dla obrazu progresywnego",
+                        config.skipProgressiveDeinterlace,
+                        "VLC automatycznie rozpoznaje przeplot; wybrana metoda działa tylko, gdy jest potrzebna.",
+                    ) {
+                        saveConfig(config.copy(skipProgressiveDeinterlace = it))
+                        restartPlayback()
+                    },
                     SettingItem.Action("Akceleracja sprzętowa", DesktopConfig.hardwareModes[config.vlcHwMode]) {
                         val keys = DesktopConfig.hardwareModes.keys.toList()
                         choose("Akceleracja sprzętowa", DesktopConfig.hardwareModes.values.toList(), keys.indexOf(config.vlcHwMode)) {
@@ -3904,6 +4118,12 @@ fun main() {
                             config.copy(tsDir = it.trim())
                         }
                     },
+                    SettingItem.Action("Grupowanie zapisu timeshiftu", if (config.tsWriteBatch == 0) "wyłączone" else "${config.tsWriteBatch / 1024} KiB — od następnego bufora") {
+                        val choices = TimeshiftBuffer.WRITE_BATCH_OPTIONS
+                        choose("Grupowanie zapisu timeshiftu", choices.map { if (it == 0) "wyłączone" else "${it / 1024} KiB" }, choices.indexOf(config.tsWriteBatch)) {
+                            saveConfig(config.copy(tsWriteBatch = choices[it]))
+                        }
+                    },
                     SettingItem.Action("Bufory poprzednich kanałów", if (config.bgCount == 0) "wyłączone" else "${config.bgCount}") {
                         val counts = (0..3).toList()
                         choose("Bufory poprzednich kanałów", counts.map { if (it == 0) "wyłączone" else "$it" }, config.bgCount) {
@@ -3920,6 +4140,13 @@ fun main() {
                             val max = if (minutes < 0) config.tsMin else minOf(minutes, config.tsMin)
                             backgroundBuffers.snapshot().forEach { (_, old) -> old.session.buffer.maxMin = max }
                         }
+                    },
+                    SettingItem.Toggle("Chroń wszystkie nagrania w buforach", config.bgProtectAll,
+                        "nie zastępuj buforów, w których trwa nagrywanie") { saveConfig(config.copy(bgProtectAll = it)) },
+                    SettingItem.Toggle("Chroń nagrania audycji", config.bgProtectEvent,
+                        "nie zastępuj bufora nagrywającego konkretną audycję") { saveConfig(config.copy(bgProtectEvent = it)) },
+                    SettingItem.Toggle("Informuj o zastąpieniu bufora", config.bgReplaceMsg) {
+                        saveConfig(config.copy(bgReplaceMsg = it))
                     },
                     SettingItem.Toggle("PiP (eksperymentalne)", config.pipEnabled, "do trzech wyciszonych okien VLC") { enabled ->
                         saveConfig(config.copy(pipEnabled = enabled))
@@ -4825,6 +5052,7 @@ fun main() {
                             val row = selected?.let { recRows[it.ref] }
                             val background = selected?.let { channel -> backgroundBuffers.snapshot().firstOrNull { it.first == serviceKey(channel.ref) }?.second }
                             if (selectedBouquet?.ref == LOCAL_REC_BOUQUET && row != null) localRecordingActions(row)
+                            else if (selectedBouquet?.ref == REC_BOUQUET && row != null && !row.isDir && row.path != REC_UP) decoderRecordingActions(row)
                             else if (background != null) {
                                 quickPick = QuickPick("Bufor: ${background.channel.name}", listOf("Nagraj z bufora", "Menu główne"), 0) {
                                     if (it == 0) scope.launch {

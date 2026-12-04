@@ -57,6 +57,17 @@ internal class RestartBackoff(private val healthyMs: Long = 30_000) {
     }
 }
 
+internal class StartupVideoRetry {
+    private var retriedGeneration = Int.MIN_VALUE
+
+    @Synchronized
+    fun shouldRetry(generation: Int): Boolean {
+        if (retriedGeneration == generation) return false
+        retriedGeneration = generation
+        return true
+    }
+}
+
 /** Czy dekoder odpowiada (OpenWebif, a gdy nie — port strumienia); dowolna odpowiedź HTTP = dostępny. */
 internal fun probeDecoder(config: DesktopConfig, timeoutMs: Int = 1500): Boolean {
     val host = config.host.trim().let { if (':' in it && !it.startsWith("[")) "[$it]" else it }

@@ -42,11 +42,13 @@ The beginning of a buffer that has not yet been trimmed is available with a
 shorter safety margin. If the programme's PMT declares no PCR PID, buffering
 accepts a PCR on a programme stream or starts without one after a short wait.
 Automatic update checks are deferred while a local recording is active.
+Optional 256–1024 KiB write batching applies to newly created buffers; pending
+data is scheduled for writing after 500 ms and flushed before recording or segment changes.
 The timeshift settings can retain up to three previous channels, with a separate
 buffer length; returning to one reuses its buffer. Buffered channels are marked
-`B` in the channel list, where Menu offers recording from that buffer. Active
-recordings are protected from ordinary buffer eviction and deletion, and low
-disk space stops buffering before consuming the reserved free space. Multiple
+`B` in the channel list, where Menu offers recording from that buffer. Recording
+protection is configurable, and low disk space stops buffering before consuming
+the reserved free space. Multiple
 recordings share a conservative disk-space reservation.
 If a recording segment cannot be moved, its original file is retained in the
 timeshift directory with a `.keep` marker and its path is recorded in the
@@ -58,8 +60,9 @@ can be closed or swapped with the main channel. PiP shares the channel's
 timeshift stream, decodes keyframes without audio and limits its rendered frame
 size to 480×270. Position, window size and the 1–5 second interval between
 displayed frames can be changed in playback settings; the source's keyframe
-interval can make updates slower. If all three background slots protect recordings or PiP, switching
-away from a recording is blocked until a slot is freed.
+interval can make updates slower. PiP and recordings selected for protection
+cannot be replaced; an unprotected recording is ended and saved when its buffer
+is replaced. Protection and replacement notifications are configurable.
 Selecting a PiP channel swaps it with the main channel in the same PiP window.
 History prioritizes buffered channels, then PiP channels, followed by the
 remaining channels in viewing order; priorities update when buffers change.
@@ -94,16 +97,25 @@ require confirmation. In the channel list INFO/GUIDE opens the selected channel'
 EPG is cached per channel in `%APPDATA%/E2Stream/epg`: imported from the EPG
 Scan pack (daily or at every start) or, without the plugin, fetched from
 OpenWebif at the configured hour; other channels are loaded on demand.
+When stream EIT is enabled, programme details offer an alternative EIT view if
+it differs from the displayed EPG. With EIT correction enabled, matching
+programme times are updated while retaining the existing descriptions.
 The channel History list shows the current programme from locally cached EPG
 alongside the watched-channel and bouquet labels, without waiting for the receiver.
 It also shows locally cached picons using the channel-list icon settings; icons
 are loaded asynchronously. Holding OK on a channel in the list or History opens
-its current (or next) EPG event; buffered channels also offer local recording.
+its current (or next) EPG event; the actions can start or stop a background
+buffer and start or stop local recording.
 When PiP is enabled, the same menu can add a different channel to PiP or close
 its existing PiP window, including when no EPG is available.
 The current-channel programme description also offers Audio, Napisy (subtitle
 track or off) and PiP. A chosen subtitle track is restored for that channel
 after a timeshift seek during the current app session.
+In the receiver recordings list, Menu offers downloading a recording to the
+local recordings directory. Existing files are not overwritten.
+New local timeshift recordings retain programme and segment timing metadata;
+their Menu can copy an individual programme to a separate recording using whole
+segments. The original recording is retained.
 
 **Audio:** the audio track (AUDIO key, menu or player button) is remembered per
 channel and receiver in `%APPDATA%/E2Stream/audio.properties` (matched by PID,
@@ -129,6 +141,11 @@ remote or keyboard (arrows, OK, Back, digits in numeric fields) as well as the
 mouse. Decoder settings include automatic receiver discovery on the local
 network and an EPG Scan plugin check. Playback settings cover VLC network
 buffering, deinterlacing, hardware decoding and preferred audio language.
+When "Nie usuwaj przeplotu dla obrazu progresywnego" is enabled, VLC detects
+interlaced frames and applies the selected deinterlacing mode only when needed,
+regardless of resolution. Detection depends on the stream's frame flags and VLC
+may retain deinterlacing for about 30 seconds after interlaced frames stop.
+Lightweight decoding and 4K detection do not change the deinterlacing setting.
 Optional PIN protection for settings, start channel, resume of the last channel,
 up/down inversion, banner and channel-list timeouts, list/banner font sizes and
 hidden bouquets are available as on Android.

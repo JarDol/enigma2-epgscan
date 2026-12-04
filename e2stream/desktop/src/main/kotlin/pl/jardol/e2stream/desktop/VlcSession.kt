@@ -327,21 +327,22 @@ class VlcSession(
             throw e
         }
         player.videoSurface().set(factory.videoSurfaces().newVideoSurface(frames, frames, true))
-        // Obraz 4K wykryty po formacie (nazwa kanału bez „4K”): jednorazowe wznowienie z lżejszym dekodowaniem.
+        // Obraz 4K wykryty po formacie (nazwa kanału bez „4K”).
         frames.onUhd = {
-            if (lightMode == "uhd" && !uhdHint && !uhdDetected) {
+            if (lightMode != "off" && !uhdHint && !uhdDetected) {
                 uhdDetected = true
                 val url = lastUrl
                 val generation = playGeneration
-                if (url != null && LIGHT_DECODE_OPTION !in lastOptions) {
-                    AppLog.i("obraz: kanał 4K — lżejsze dekodowanie (bez filtra wygładzającego), wznawiam strumień")
+                val enableLight = LIGHT_DECODE_OPTION !in lastOptions
+                if (url != null && enableLight) {
+                    AppLog.i("obraz: wykryto 4K — wznawiam z lżejszym dekodowaniem")
                     val options = lastOptions + LIGHT_DECODE_OPTION
                     lastOptions = options
                     SwingUtilities.invokeLater {
                         if (!closed && generation == playGeneration) runCatching {
                             frames.resetFormat()
                             player.media().play(url, *options.toTypedArray())
-                        }
+                        }.onFailure { AppLog.i("obraz: nie udało się wznowić 4K (${it.message})") }
                     }
                 }
             }
@@ -458,7 +459,7 @@ class VlcSession(
     @Volatile private var deinterlaceFallback = false
     @Volatile private var lastDeinterlace: DeinterlaceMode? = null
     @Volatile private var playGeneration = 0
-    @Volatile private var quickRetryGeneration = -1
+    private val startupVideoRetry = StartupVideoRetry()
     @Volatile private var playStartedNs = 0L
 
     /** Opis bieżącego startu w logu (np. „kanał TVP 2 HD”). */
@@ -473,8 +474,8 @@ class VlcSession(
     }
 
     /**
-     * Strumień z obrazem, a brak klatek: przy dekodowaniu sprzętowym — ponowne otwarcie z programowym, przy usuwaniu
-     * przeplotu — bez niego (oba do zmiany kanału), w pozostałych przypadkach jedno szybkie wznowienie.
+     * Brak klatek: przy dekodowaniu sprzętowym — ponowne otwarcie z programowym, przy usuwaniu przeplotu — bez niego
+     * (oba do zmiany kanału); brak ścieżki wideo lub brak pozostałych opcji awaryjnych powoduje jedno szybkie wznowienie.
      * Czas liczony od ustalenia formatu klatek (VLC utworzył wyjście obrazu) — kanały 4K startują wolniej; bez formatu
      * czekamy do [NO_FORMAT_LIMIT_MS].
      */
@@ -498,12 +499,13 @@ class VlcSession(
                 if (formatAt == null && waited >= NO_FORMAT_LIMIT_MS) break
             }
             val hasVideo = runCatching { player.video().trackCount() > 0 }.getOrDefault(false)
-            if (!hasVideo) return@thread
-            if (!canFallback) {
+            if (!hasVideo || !canFallback) {
                 // Ścieżka wideo jest, dane płyną, a obraz nie ruszył — jedno szybkie wznowienie zamiast czekania na watchdog.
-                if (quickRetryGeneration == generation) return@thread
-                quickRetryGeneration = generation
-                AppLog.i("start: brak obrazu mimo ścieżki wideo — wznawiam strumień")
+                if (!startupVideoRetry.shouldRetry(generation)) return@thread
+                AppLog.i(
+                    if (hasVideo) "start: brak obrazu mimo ścieżki wideo — wznawiam strumień"
+                    else "start: brak ścieżki wideo — ponawiam otwarcie strumienia",
+                )
                 SwingUtilities.invokeLater {
                     if (!closed && generation == playGeneration) runCatching {
                         frames.resetFormat()
@@ -563,10 +565,16 @@ class VlcSession(
         frames.armOnFormat = true
         frames.fullResolution = config.vlcFullRes
         frames.resetFormat()
+        val automaticDeinterlace = config.skipProgressiveDeinterlace && !deinterlaceFallback && config.vlcDeint != "off"
         val deinterlace = if (deinterlaceFallback) null else vlcDeinterlaceMode(config.vlcDeint)
         lastDeinterlace = deinterlace
         check(!closed) { "Odtwarzacz został zamknięty." }
-        player.video().setDeinterlace(deinterlace)
+        if (automaticDeinterlace) {
+            player.controls().stop()
+            VlcAutoDeinterlace.configure(player, config.vlcDeint)
+        } else {
+            player.video().setDeinterlace(deinterlace)
+        }
         val started = player.media().play(url, *options.toTypedArray())
         if (!started) throw IOException("VLC nie przyjął strumienia.")
         paused = false

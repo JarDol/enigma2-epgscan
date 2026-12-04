@@ -52,15 +52,22 @@ internal object LocalRecordings {
     fun writeInfo(dir: File, info: JSONObject) {
         dir.mkdirs()
         val temp = File(dir, "$INFO.tmp")
-        temp.writeText(info.toString(1), Charsets.UTF_8)
-        Files.move(temp.toPath(), File(dir, INFO).toPath(), StandardCopyOption.REPLACE_EXISTING)
+        try {
+            java.io.FileOutputStream(temp).use { output ->
+                output.write(info.toString(1).toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            Files.move(temp.toPath(), File(dir, INFO).toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
     }
 
     fun readInfo(dir: File): JSONObject? = runCatching { JSONObject(File(dir, INFO).readText(Charsets.UTF_8)) }.getOrNull()
 
     /** Nagrania od najnowszego (jako [Recording], jak nagrania z dekodera). */
     fun list(config: DesktopConfig): List<Recording> {
-        val dirs = root(config).listFiles { file -> file.isDirectory }.orEmpty()
+        val dirs = root(config).listFiles { file -> file.isDirectory && !file.name.startsWith(".extract-") }.orEmpty()
         return dirs.mapNotNull { dir ->
             val info = readInfo(dir) ?: return@mapNotNull null
             val size = parts(dir).sumOf { it.length() }
@@ -76,6 +83,73 @@ internal object LocalRecordings {
                 size = size,
             )
         }.sortedByDescending { it.begin }
+    }
+
+    /** Tworzy nowe nagranie z pełnych minutowych fragmentów; oryginał pozostaje nietknięty. */
+    internal object RecordingExtract {
+        private data class Segment(val name: String, val begin: Long, val end: Long)
+
+        private fun segments(dir: File, info: JSONObject): List<Segment> {
+            if (info.optBoolean("recording") || info.optJSONArray("recoveryPaths")?.length() != 0) return emptyList()
+            val array = info.optJSONArray("segments") ?: return emptyList()
+            val result = (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONObject(i) ?: return@mapNotNull null
+                val name = item.optString("name")
+                val begin = item.optLong("begin")
+                val end = item.optLong("end")
+                if (!name.matches(Regex("\\d{5}\\.ts")) || end <= begin || !dir.resolve(name).isFile) null
+                else Segment(name, begin, end)
+            }
+            if (result.size != array.length() || result.isEmpty() || result.map { it.name }.toSet().size != result.size ||
+                result.map { it.name } != LocalRecordings.parts(dir).map { it.name }) return emptyList()
+            return result
+        }
+
+        fun available(dir: File): List<LoggedProgramme> {
+            val info = LocalRecordings.readInfo(dir) ?: return emptyList()
+            val segments = segments(dir, info)
+            if (segments.isEmpty()) return emptyList()
+            val events = info.optJSONArray("events") ?: return emptyList()
+            return (0 until events.length()).mapNotNull { i ->
+                val item = events.optJSONObject(i) ?: return@mapNotNull null
+                val event = LoggedProgramme(item.optString("title"), item.optString("description"), item.optLong("begin"), item.optLong("end"))
+                event.takeIf { it.title.isNotBlank() && it.end > it.begin &&
+                    segments.any { segment -> segment.end > it.begin * 1000 && segment.begin < it.end * 1000 } }
+            }
+        }
+
+        fun extract(dir: File, event: LoggedProgramme): File {
+            val info = LocalRecordings.readInfo(dir) ?: throw IOException("Brak informacji o nagraniu")
+            if (event !in available(dir)) throw IOException("Audycja nie jest już dostępna")
+            val chosen = segments(dir, info).filter { it.end > event.begin * 1000 && it.begin < event.end * 1000 }
+            if (chosen.isEmpty()) throw IOException("Brak fragmentów audycji")
+            val root = dir.parentFile
+            val temp = Files.createTempDirectory(root.toPath(), ".extract-").toFile()
+            try {
+                val metadata = org.json.JSONArray()
+                for ((index, segment) in chosen.withIndex()) {
+                    val target = temp.resolve("%05d.ts".format(index))
+                    copyRecordingSegment(dir.resolve(segment.name), target)
+                    metadata.put(JSONObject().put("name", target.name).put("begin", segment.begin).put("end", segment.end))
+                }
+                val begin = chosen.first().begin
+                val end = chosen.last().end
+                val updated = JSONObject(info.toString())
+                    .put("title", event.title).put("description", event.description)
+                    .put("begin", begin).put("durationMs", end - begin)
+                    .put("bytes", LocalRecordings.parts(temp).sumOf { it.length() })
+                    .put("segments", metadata)
+                    .put("events", org.json.JSONArray().put(JSONObject().put("title", event.title)
+                        .put("description", event.description).put("begin", event.begin).put("end", event.end)))
+                    .put("programmes", programmesJson(listOf(RecProgramme(event.title, 0, event.description))))
+                LocalRecordings.writeInfo(temp, updated)
+                val target = root.resolve("${dir.name}-audycja-${java.util.UUID.randomUUID()}")
+                Files.move(temp.toPath(), target.toPath())
+                return target
+            } finally {
+                if (temp.exists() && !temp.deleteRecursively()) AppLog.i("nagranie: nie usunięto katalogu ${temp.path}")
+            }
+        }
     }
 
     /** Zajętość: (rozmiar nagrań, pojemność nośnika). */
@@ -115,29 +189,35 @@ internal object LocalRecordings {
         val total = parts.sumOf { it.length() }.coerceAtLeast(1)
         val target = File(root(config), dir.name + ".ts")
         val temp = File(root(config), dir.name + ".ts.tmp")
-        var done = 0L
-        var last = -1
-        BufferedOutputStream(temp.outputStream(), 1 shl 20).use { output ->
-            val buffer = ByteArray(1 shl 20)
-            for (part in parts) {
-                part.inputStream().use { input ->
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        done += count
-                        val percent = (done * 100 / total).toInt()
-                        if (percent != last) {
-                            last = percent
-                            progress(percent)
+        try {
+            var done = 0L
+            var last = -1
+            java.io.FileOutputStream(temp).use { stream ->
+                val output = BufferedOutputStream(stream, 1 shl 20)
+                val buffer = ByteArray(1 shl 20)
+                for (part in parts) {
+                    part.inputStream().use { input ->
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            done += count
+                            val percent = (done * 100 / total).toInt()
+                            if (percent != last) {
+                                last = percent
+                                progress(percent)
+                            }
                         }
                     }
                 }
+                output.flush()
+                stream.fd.sync()
             }
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            return target
+        } finally {
+            if (temp.exists()) temp.delete()
         }
-        target.delete()
-        if (!temp.renameTo(target)) throw IOException("Nie udało się zapisać ${target.name}")
-        return target
     }
 }
 
