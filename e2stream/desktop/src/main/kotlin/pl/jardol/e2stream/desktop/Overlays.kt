@@ -32,13 +32,14 @@ internal fun InWindowDialog(
     scrim: Boolean = true,
     margin: Dp = 0.dp,
     fitContentHeight: Boolean = false,
+    maxWidthFraction: Float = 0.96f,
     content: @Composable () -> Unit,
 ) {
     val background = if (scrim) {
         Modifier.background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) { detectTapGestures { onDismiss() } }
     } else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().then(background)) {
-        val w = minOf(width, maxWidth * 0.96f)
+        val w = minOf(width, maxWidth * maxWidthFraction)
         val h = minOf(height, maxHeight * 0.94f)
         val size = if (fitContentHeight) Modifier.width(w).heightIn(max = h) else Modifier.size(w, h)
         Box(

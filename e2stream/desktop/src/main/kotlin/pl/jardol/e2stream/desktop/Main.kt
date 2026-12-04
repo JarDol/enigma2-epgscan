@@ -2121,6 +2121,7 @@ fun main() {
                             title = title,
                             options = listOf(if (timer != null) "Usuń przełączenie" else "Usuń z historii", "Wróć do listy"),
                             selected = 1,
+                            wideContent = true,
                             onBack = ::openZapTimers,
                         ) { choice ->
                             if (choice != 0) openZapTimers()
@@ -3299,6 +3300,7 @@ fun main() {
                     listOf("Odtwórz", "Pobierz na komputer"),
                     0,
                     body = "Pobrany plik: ${destination.path}",
+                    wideContent = true,
                 ) { index ->
                     if (index == 0) {
                         showChannelList = false

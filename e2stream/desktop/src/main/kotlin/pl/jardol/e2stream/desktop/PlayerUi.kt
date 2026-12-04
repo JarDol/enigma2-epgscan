@@ -62,6 +62,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -733,8 +735,26 @@ internal data class QuickPick(
     val translucentBackground: Boolean = false,
     /** Akcje EPG mogą się zawijać w wiersze zamiast zajmować osobne pozycje listy. */
     val wrapOptions: Boolean = false,
+    val wideContent: Boolean = false,
     val onSelect: (Int) -> Unit,
 )
+
+internal fun quickPickWidth(pick: QuickPick, titleWidth: Float, optionWidths: List<Float>): Float {
+    val scale = pick.fontScale.coerceIn(0.7f, 1.6f)
+    val detailedList = pick.subtitles.isNotEmpty() || pick.details.isNotEmpty() || pick.headers.isNotEmpty()
+    val body = !pick.body.isNullOrBlank()
+    val baseline = when {
+        pick.wideContent || detailedList || (body && pick.options.size > 2) -> 960f * scale
+        body -> 640f * scale
+        else -> 460f
+    }
+    val optionsWidth = if (pick.wrapOptions) {
+        optionWidths.sum() + optionWidths.size * 48f + (optionWidths.size - 1).coerceAtLeast(0) * 8f
+    } else {
+        (optionWidths.maxOrNull() ?: 0f) + if (pick.iconChannels.isNotEmpty()) 120f else 32f
+    }
+    return maxOf(baseline, titleWidth + 160f, optionsWidth + 48f).coerceAtMost(1280f)
+}
 
 /** Krótki wskaźnik głośności aplikacji w prawym górnym rogu okna; nie zabiera fokusu. */
 @Composable
@@ -776,12 +796,26 @@ internal fun QuickPickDialog(
     onSelect: (Int) -> Unit,
 ) {
     val scale = pick.fontScale.coerceIn(0.7f, 1.6f)
-    val wide = pick.subtitles.isNotEmpty() || pick.details.isNotEmpty() || pick.headers.isNotEmpty() || !pick.body.isNullOrBlank()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val typography = MaterialTheme.typography
+    val titleWidth = remember(pick.title, measurer, density, typography) {
+        with(density) { measurer.measure(pick.title, style = typography.titleLarge).size.width.toDp().value }
+    }
+    val optionWidths = remember(pick.options, scale, measurer, density, typography) {
+        with(density) {
+            pick.options.map {
+                measurer.measure(it, style = typography.labelLarge.copy(fontSize = 16.sp * scale)).size.width.toDp().value
+            }
+        }
+    }
+    val width = quickPickWidth(pick, titleWidth, optionWidths).dp
     InWindowDialog(
-        width = if (wide) (720 * scale).coerceAtLeast(640f).dp else 460.dp,
+        width = width,
         height = 720.dp,
         onDismiss = onClose,
         fitContentHeight = true,
+        maxWidthFraction = 0.9f,
     ) {
         MaterialTheme(colorScheme = colors) {
             androidx.compose.material3.Surface(

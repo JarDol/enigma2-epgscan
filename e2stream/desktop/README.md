@@ -86,6 +86,11 @@ switch now or record on the receiver, Back skips) and **Harmonogramy
 dekodera** (receiver timers with deletion). New scheduled switches are added
 from the programme description in the EPG guide.
 
+Programme descriptions, recording actions, schedules and detailed EPG/History
+lists use wider dialogs sized for their titles and option labels. Dialogs stay
+within 90% of the application width (up to 1280 dp); short confirmations remain
+compact, and programme action buttons still wrap when space is limited.
+
 **EPG guide:** INFO shows the current programme description, the menu and
 navigation actions open channel EPG, Multi EPG (GUIDE; ◀ ▶ move the time by
 30 minutes) and EPG search (SEARCH). In these windows ◀ ▶ jump between days or

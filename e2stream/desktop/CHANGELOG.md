@@ -3,6 +3,13 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.10
+
+- Powiększono wspólny układ opisów audycji, okien nagrań i harmonogramów oraz rozbudowanych list EPG i historii.
+- Szerokość uwzględnia tytuł, tekst przycisków i wielkość czcionki; dolne akcje mają więcej miejsca, a na małych ekranach nadal się zawijają.
+- Okna nie zajmują całej szerokości aplikacji; krótkie potwierdzenia pozostają kompaktowe.
+- Znany problem: głośność pilota Xiaomi może dodatkowo zmieniać głośność Windows.
+
 ## 0.7.9
 
 - Opcja pomijania usuwania przeplotu dla obrazu progresywnego używa flag klatek VLC; lżejsze dekodowanie 4K nie wyłącza już automatycznie wybranego filtra.
