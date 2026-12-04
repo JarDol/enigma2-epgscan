@@ -46,6 +46,9 @@ enum class Act(val labelRes: Int) {
 
 /** Mapowanie klawiszy w trybie oglądania (bez otwartej listy kanałów). */
 object KeyMap {
+    const val WHEEL_UP = -1
+    const val WHEEL_DOWN = -2
+
     /** Klawisze, których nie można przemapować. */
     val fixed = setOf(
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
@@ -75,6 +78,8 @@ object KeyMap {
         KeyEvent.KEYCODE_MEDIA_FAST_FORWARD to Act.TS_FORWARD,
         KeyEvent.KEYCODE_MEDIA_STOP to Act.TS_LIVE,
         KeyEvent.KEYCODE_MEDIA_RECORD to Act.RECORD,
+        WHEEL_UP to Act.NONE,
+        WHEEL_DOWN to Act.NONE,
     )
 
     val navigation = linkedMapOf(

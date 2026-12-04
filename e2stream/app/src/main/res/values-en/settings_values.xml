@@ -48,6 +48,8 @@
     <string name="settings_sync_last">last: %1$s</string>
     <string name="settings_sync_dirty">\u0020• pending changes</string>
     <string name="settings_add_key">+ Add / change key</string>
+    <string name="settings_wheel_up">Scroll wheel up</string>
+    <string name="settings_wheel_down">Scroll wheel down</string>
     <string name="settings_press_remote">press it on the remote</string>
     <string name="settings_restore_defaults">Restore defaults</string>
     <string name="settings_key_help">The key that triggers the selected action during playback.</string>

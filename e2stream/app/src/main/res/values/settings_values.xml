@@ -48,6 +48,8 @@
     <string name="settings_sync_last">ostatnio: %1$s</string>
     <string name="settings_sync_dirty">\u0020• są zmiany</string>
     <string name="settings_add_key">+ Dodaj / zmień klawisz</string>
+    <string name="settings_wheel_up">Rolka w górę</string>
+    <string name="settings_wheel_down">Rolka w dół</string>
     <string name="settings_press_remote">naciśnij go na pilocie</string>
     <string name="settings_restore_defaults">Przywróć domyślne</string>
     <string name="settings_key_help">Klawisz, który ma wywoływać wybraną akcję podczas oglądania.</string>

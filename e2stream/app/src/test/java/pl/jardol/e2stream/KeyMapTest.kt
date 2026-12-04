@@ -6,6 +6,18 @@ import org.junit.Test
 
 class KeyMapTest {
     @Test
+    fun wheelMappingsRoundTripIndependently() {
+        val map = KeyMap.parse(KeyMap.encode(mapOf(
+            KeyMap.WHEEL_UP to Act.CH_UP,
+            KeyMap.WHEEL_DOWN to Act.CH_DOWN,
+        )))
+        assertEquals(Act.CH_UP, map[KeyMap.WHEEL_UP])
+        assertEquals(Act.CH_DOWN, map[KeyMap.WHEEL_DOWN])
+        assertEquals(Act.NONE, KeyMap.defaults[KeyMap.WHEEL_UP])
+        assertEquals(Act.NONE, KeyMap.defaults[KeyMap.WHEEL_DOWN])
+    }
+
+    @Test
     fun navigationDefaultsMatchScreenshots() {
         val withoutBanner = KeyMap.navigationMap(KeyMap.navigationNoBannerDefaults, "")
         assertEquals(Act.CHANNEL_BANNER, withoutBanner[KeyEvent.KEYCODE_DPAD_CENTER])

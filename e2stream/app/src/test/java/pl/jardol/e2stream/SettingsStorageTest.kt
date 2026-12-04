@@ -106,6 +106,28 @@ class SettingsStorageTest {
         return null
     }
 
+    @Test fun wheelDirectionsCanBeMappedFromKeySettings() {
+        SettingsActivity::class.java.getDeclaredMethod("showKeyMap")
+            .apply { isAccessible = true }.invoke(activity)
+        val list = findList(TvDialog.top()!!.window!!.decorView)!!
+        fun hasLabel(view: View, label: String): Boolean =
+            (view is TextView && view.text.toString() == label) ||
+                (view is ViewGroup && (0 until view.childCount).any { hasLabel(view.getChildAt(it), label) })
+        val position = (0 until list.count).first {
+            hasLabel(list.adapter.getView(it, null, list), activity.getString(R.string.settings_wheel_up))
+        }
+        assertTrue((0 until list.count).any {
+            hasLabel(list.adapter.getView(it, null, list), activity.getString(R.string.settings_wheel_down))
+        })
+        list.performItemClick(list.adapter.getView(position, null, list), position, position.toLong())
+        val choices = findList(TvDialog.top()!!.window!!.decorView)!!
+        val selected = Act.values().filter { it != Act.DEFAULT_OK }.indexOf(Act.CH_UP)
+        choices.performItemClick(choices.adapter.getView(selected, null, choices), selected, selected.toLong())
+        assertEquals(Act.CH_UP, KeyMap.load(prefs)[KeyMap.WHEEL_UP])
+        assertEquals(Act.NONE, KeyMap.load(prefs)[KeyMap.WHEEL_DOWN])
+        TvDialog.dismissAll()
+    }
+
     @Test
     fun noneHidesDependentRowsAndReselectingMediumRestoresSavedSettings() {
         prefs.tsInternalOk = true

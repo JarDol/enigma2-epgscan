@@ -1869,10 +1869,16 @@ class SettingsActivity : Activity() {
 
     // ------------------------------------------------------------ mapowanie klawiszy
 
+    private fun keyLabel(code: Int): String = when (code) {
+        KeyMap.WHEEL_UP -> getString(R.string.settings_wheel_up)
+        KeyMap.WHEEL_DOWN -> getString(R.string.settings_wheel_down)
+        else -> KeyMap.keyName(code)
+    }
+
     private fun showKeyMap() {
         val entries = KeyMap.load(p).entries.filter { it.key !in KeyMap.navigation }
         val rows = listOf(TvDialog.Item(getString(R.string.settings_add_key), getString(R.string.settings_press_remote))) +
-            entries.map { TvDialog.Item(KeyMap.keyName(it.key), getString(it.value.labelRes)) } +
+            entries.map { TvDialog.Item(keyLabel(it.key), getString(it.value.labelRes)) } +
             listOf(TvDialog.Item(getString(R.string.settings_restore_defaults)))
         TvDialog.list(this, getString(R.string.message_key_mapping_during_playback), rows) { w ->
             when (w) {
@@ -1905,10 +1911,10 @@ class SettingsActivity : Activity() {
         val m = KeyMap.load(p)
         val acts = Act.values().filter { it != Act.DEFAULT_OK }
         val cur = acts.indexOf(m[code] ?: Act.NONE)
-        TvDialog.single(this, getString(R.string.settings_key, KeyMap.keyName(code)), acts.map { getString(it.labelRes) }, cur, onCancel = { showKeyMap() }) { w ->
+        TvDialog.single(this, getString(R.string.settings_key, keyLabel(code)), acts.map { getString(it.labelRes) }, cur, onCancel = { showKeyMap() }) { w ->
             m[code] = acts[w]
             KeyMap.save(p, m)
-            AppLog.i("mapowanie: ${KeyMap.keyName(code)} → ${acts[w].name}")
+            AppLog.i("mapowanie: ${keyLabel(code)} → ${acts[w].name}")
             showKeyMap()
         }
     }

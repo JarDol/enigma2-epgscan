@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Looper
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -128,6 +130,60 @@ class PlayerActionMenusTest {
     private fun drain() {
         get<ExecutorService>("io").submit {}.get(10, TimeUnit.SECONDS)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun wheel(amount: Float, time: Long, source: Int = InputDevice.SOURCE_MOUSE): MotionEvent {
+        val pointer = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        }
+        val coords = MotionEvent.PointerCoords().apply {
+            x = 20f
+            y = 20f
+            setAxisValue(MotionEvent.AXIS_VSCROLL, amount)
+        }
+        return MotionEvent.obtain(time, time, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(coords),
+            0, 0, 1f, 1f, 1, 0, source, 0)
+    }
+
+    @Test fun mappedWheelTriggersActionsAndSuppressesRepeatedScrollEvents() {
+        set("safeMode", false)
+        set("keyMap", mutableMapOf(KeyMap.WHEEL_UP to Act.STATS, KeyMap.WHEEL_DOWN to Act.STATS))
+        val stats = get<View>("stats")
+        stats.visibility = View.GONE
+        assertTrue(activity.dispatchGenericMotionEvent(wheel(1f, 1000)))
+        assertEquals(View.VISIBLE, stats.visibility)
+        assertTrue(activity.dispatchGenericMotionEvent(wheel(1f, 1500)))
+        assertEquals(View.VISIBLE, stats.visibility)
+        assertTrue(activity.dispatchGenericMotionEvent(wheel(1f, 2200)))
+        assertEquals(View.GONE, stats.visibility)
+        assertTrue(activity.dispatchGenericMotionEvent(wheel(-1f, 2300)))
+        assertEquals(View.VISIBLE, stats.visibility)
+    }
+
+    @Test fun wheelDoesNotTriggerWhenUnmappedOrInListsDialogsAndRecordings() {
+        set("safeMode", false)
+        val stats = get<View>("stats")
+        stats.visibility = View.GONE
+        set("keyMap", mutableMapOf(KeyMap.WHEEL_UP to Act.NONE))
+        activity.dispatchGenericMotionEvent(wheel(1f, 1000))
+        assertEquals(View.GONE, stats.visibility)
+        set("keyMap", mutableMapOf(KeyMap.WHEEL_UP to Act.STATS))
+        val panel = get<View>("panel")
+        panel.visibility = View.VISIBLE
+        activity.dispatchGenericMotionEvent(wheel(1f, 2000))
+        assertEquals(View.GONE, stats.visibility)
+        panel.visibility = View.GONE
+        val dialog = TvDialog.confirm(activity, "Test", "Test", listOf(TvDialog.Btn("OK")))
+        activity.dispatchGenericMotionEvent(wheel(1f, 3000))
+        assertEquals(View.GONE, stats.visibility)
+        dialog.dismiss()
+        set("recMode", true)
+        activity.dispatchGenericMotionEvent(wheel(1f, 4000))
+        assertEquals(View.GONE, stats.visibility)
+        set("recMode", false)
+        activity.dispatchGenericMotionEvent(wheel(1f, 5000, InputDevice.SOURCE_JOYSTICK))
+        assertEquals(View.GONE, stats.visibility)
     }
 
     @Test fun eitChangeRefreshesSelectedHistoryChannelAndDetails() {

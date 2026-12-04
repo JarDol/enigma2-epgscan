@@ -2475,6 +2475,38 @@ class PlayerActivity : Activity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private var lastWheelTime = Long.MIN_VALUE
+    private var lastWheelCode = 0
+    private var lastWheelDevice = 0
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_SCROLL &&
+            event.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) &&
+            ::panel.isInitialized && panel.visibility != View.VISIBLE && !recMode && !safeMode &&
+            TvDialog.top() == null) {
+            val amount = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val code = when {
+                amount > 0 -> KeyMap.WHEEL_UP
+                amount < 0 -> KeyMap.WHEEL_DOWN
+                else -> 0
+            }
+            val act = keyMap[code]
+            if (act != null && act != Act.NONE) {
+                val time = event.eventTime
+                // Niektóre piloty wysyłają serię impulsów rolki bez zdarzenia zwolnienia.
+                val repeat = code == lastWheelCode && event.deviceId == lastWheelDevice &&
+                    time >= lastWheelTime && time - lastWheelTime < 650
+                lastWheelCode = code
+                lastWheelDevice = event.deviceId
+                lastWheelTime = time
+                sleepInput()
+                if (!repeat) doAct(act, code)
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     private fun refreshPanel(sel: Int) {
         val bn = bouquets.getOrNull(panelBouquet)
         val sub = if (bn?.ref == REC_REF && recStack.isNotEmpty()) "  ›  " + recDir.trimEnd('/').substringAfterLast('/') else ""
