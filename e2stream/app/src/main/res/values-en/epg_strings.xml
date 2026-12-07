@@ -2,6 +2,8 @@
 <resources>
     <string name="epg_hint_list">OK programme details  •  BACK close</string>
     <string name="epg_hint_actions">OK select  •  BACK return</string>
+    <string name="epg_event_hint">◀ ▶ options  •  ▲ ▼ description  •  OK select  •  BACK return</string>
+    <string name="epg_eit_hint">▲ ▼ description  •  OK / BACK return to EPG</string>
     <string name="epg_hint_pages">◀ ▶ pages  •  OK details  •  long OK actions  •  BACK close</string>
     <string name="epg_hint_show">OK show EPG  •  BACK return</string>
     <string name="epg_hint_multi">Long OK actions  •  ▲ ▼ channels  •  ◀ ▶ time  •  OK details  •  BACK close</string>

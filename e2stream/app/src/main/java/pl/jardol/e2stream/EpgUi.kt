@@ -249,9 +249,9 @@ class EpgUi(
             }
             eitAlternative(ref, ev)?.let { alternative ->
                 btns += TvDialog.Btn(a.getString(R.string.epg_eit), false) {
-                    dismissEpgDialogs()
-                    showEitEvent(alternative, ref, name,
-                        btns.filterNot { it.label == a.getString(R.string.epg_eit) }, extraBtns)
+                    val parent = TvDialog.top()
+                    parent?.hide()
+                    showEitEvent(alternative, ref, name, parent)
                 }
             }
             if (ev.end > now()) btns += TvDialog.Btn(a.getString(R.string.epg_record_receiver)) {
@@ -304,7 +304,7 @@ class EpgUi(
         }
         if (btns.isEmpty()) btns += TvDialog.Btn(a.getString(R.string.epg_close))      // WSTECZ też zamyka
         // nagłówek jak wiersz listy kanałów (ikona, kanał, tytuł, czas, postęp), niżej opis, akcje na dole
-        TvDialog.panel(a, null, a.getString(R.string.epg_hint_actions), btns, screenMarginDp = 24,
+        TvDialog.panel(a, null, a.getString(R.string.epg_event_hint), btns, screenMarginDp = 24,
             onBack = returnToSchedule, focusChip = true, timeoutSec = Prefs(a).actionDialogSec,
             onTimeout = returnToSchedule, chips2 = extraBtns, wrapChips = true,
             onKey = { dlg, key -> eventPanelKey(dlg, key, btns.size, extraBtns.size) }) { ctx, _ ->
@@ -312,12 +312,13 @@ class EpgUi(
         }
     }
 
-    private fun showEitEvent(ev: EpgEvent, ref: String, name: String, buttons: List<TvDialog.Btn>, extraBtns: List<TvDialog.Btn>) {
-        val chips = buttons.ifEmpty { listOf(TvDialog.Btn(a.getString(R.string.epg_close))) }
-        TvDialog.panel(a, a.getString(R.string.epg_eit), a.getString(R.string.epg_hint_actions),
-            chips, widthFrac = 0.8f, maxH = 0.85f, focusChip = true,
-            timeoutSec = Prefs(a).actionDialogSec, chips2 = extraBtns, wrapChips = true,
-            onKey = { dlg, key -> eventPanelKey(dlg, key, chips.size, extraBtns.size) }) { ctx, _ ->
+    private fun showEitEvent(ev: EpgEvent, ref: String, name: String, parent: Dialog?) {
+        val restoreParent = { parent?.show(); Unit }
+        val close = TvDialog.Btn(a.getString(R.string.epg_close), onClick = restoreParent)
+        TvDialog.panel(a, a.getString(R.string.epg_eit), a.getString(R.string.epg_eit_hint),
+            listOf(close), screenMarginDp = 24, maxH = 0.85f, focusChip = true,
+            onBack = restoreParent, timeoutSec = Prefs(a).actionDialogSec, onTimeout = restoreParent,
+            onKey = { dlg, key -> eventPanelKey(dlg, key, 1, 0) }) { ctx, _ ->
             EventCard.content(ctx, ev, ref, name,
                 EventCard.body(ev).ifEmpty { a.getString(R.string.epg_no_description) })
         }

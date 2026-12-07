@@ -2,6 +2,8 @@
 <resources>
     <string name="epg_hint_list">OK opis audycji  •  WSTECZ zamknij</string>
     <string name="epg_hint_actions">OK wybierz  •  WSTECZ wróć</string>
+    <string name="epg_event_hint">◀ ▶ opcje  •  ▲ ▼ opis  •  OK wybierz  •  WSTECZ wróć</string>
+    <string name="epg_eit_hint">▲ ▼ opis  •  OK / WSTECZ wróć do EPG</string>
     <string name="epg_hint_pages">◀ ▶ strony  •  OK opis audycji  •  długie OK akcje  •  WSTECZ zamknij</string>
     <string name="epg_hint_show">OK pokaż EPG  •  WSTECZ wróć</string>
     <string name="epg_hint_multi">Długie OK akcje  •  ▲ ▼ kanały  •  ◀ ▶ czas  •  OK opis  •  WSTECZ zamknij</string>

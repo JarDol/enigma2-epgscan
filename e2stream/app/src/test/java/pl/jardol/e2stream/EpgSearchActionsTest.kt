@@ -335,7 +335,7 @@ class EpgSearchActionsTest {
         assertDialogSize((metrics.widthPixels * 0.85f).toInt(), (metrics.heightPixels * 0.9f).toInt())
     }
 
-    @Test fun eitButtonReplacesOriginalEventAndKeepsActions() {
+    @Test fun eitPreviewMatchesEpgSizeShowsOnlyCloseAndReturnsToOriginalEvent() {
         epg.eitOnly = true
         val channel = Channel(1, "Kanał", ref)
         val start = System.currentTimeMillis() / 1000 - 60
@@ -347,6 +347,8 @@ class EpgSearchActionsTest {
         drain()
         val original = TvDialog.top()!!
         val root = original.window!!.decorView
+        val originalWidth = original.window!!.attributes.width
+        assertEquals(activity.getString(R.string.epg_event_hint), root.findViewWithTag<TextView>("hint").text.toString())
         assertEquals(activity.getString(R.string.epg_switch_channel),
             root.findViewWithTag<Button>("chip_0").text.toString())
         assertEquals(activity.getString(R.string.epg_eit),
@@ -356,16 +358,28 @@ class EpgSearchActionsTest {
         clickButton(activity.getString(R.string.epg_eit))
         val preview = TvDialog.top()!!
         assertNotSame(original, preview)
-        assertFalse(original.isShowing)
-        assertEquals((activity.resources.displayMetrics.widthPixels * 0.8f).toInt(), preview.window!!.attributes.width)
+        assertNotEquals(View.VISIBLE, original.window!!.decorView.visibility)
+        assertEquals(originalWidth, preview.window!!.attributes.width)
         fun containsText(view: View, text: String): Boolean =
             (view is TextView && view.text.toString() == text) ||
                 (view is ViewGroup && (0 until view.childCount).any { containsText(view.getChildAt(it), text) })
         assertTrue(containsText(preview.window!!.decorView, "Narciarstwo"))
         assertTrue(containsText(preview.window!!.decorView, "Opis EIT"))
-        assertEquals("Audio", preview.window!!.decorView.findViewWithTag<Button>("chip2_0").text.toString())
+        val previewRoot = preview.window!!.decorView
+        assertEquals(activity.getString(R.string.epg_eit_hint),
+            previewRoot.findViewWithTag<TextView>("hint").text.toString())
+        assertEquals(activity.getString(R.string.epg_close),
+            previewRoot.findViewWithTag<Button>("chip_0").text.toString())
+        assertNull(previewRoot.findViewWithTag<Button>("chip_1"))
+        assertNull(previewRoot.findViewWithTag<Button>("chip2_0"))
         preview.cancel()
-        assertFalse(original.isShowing)
+        assertTrue(original.isShowing)
+        assertSame(original, TvDialog.top())
+
+        clickButton(activity.getString(R.string.epg_eit))
+        clickButton(activity.getString(R.string.epg_close))
+        assertTrue(original.isShowing)
+        assertSame(original, TvDialog.top())
     }
 
     @Test fun eventArrowKeysScrollDescriptionAndKeepOptionFocus() {
@@ -384,6 +398,7 @@ class EpgSearchActionsTest {
         assertNotNull(scroll)
         assertNotNull(action)
         assertNotNull(audio)
+        assertEquals(activity.getString(R.string.epg_event_hint), root.findViewWithTag<TextView>("hint").text.toString())
         action!!.requestFocus()
         val startY = scroll!!.scrollY
 
