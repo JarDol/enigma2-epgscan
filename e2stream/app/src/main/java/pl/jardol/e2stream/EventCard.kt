@@ -60,7 +60,7 @@ object EventCard {
             col.addView(View(ctx).apply { setBackgroundColor(0xFF37474F.toInt()) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(1)).apply {
                     topMargin = px(12); bottomMargin = px(12) })
-            col.addView(TvDialog.scrollText(ctx, body, 19f * scale),
+            col.addView(TvDialog.scrollText(ctx, body, 19f * scale).apply { tag = "event-description-scroll" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         return col

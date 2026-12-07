@@ -6,12 +6,24 @@ import org.junit.Test
 class HistoryOrderTest {
     private val history = listOf("a:" to "A", "b:" to "B", "c:" to "C", "d:" to "D")
 
-    @Test fun sortsByLiveStateWithoutChangingWatchingOrder() {
-        val sorted = HistoryOrder.sort(history, setOf("A", "B", "C"), setOf("B"))
-        assertEquals(listOf("a:", "c:", "b:", "d:"), sorted.map { it.first })
-        assertEquals(listOf("a:", "b:", "c:", "d:"), history.map { it.first })
-        val changed = HistoryOrder.sort(history, setOf("A", "B"), setOf("C"))
-        assertEquals(listOf("a:", "b:", "c:", "d:"), changed.map { it.first })
+    @Test fun placesEarlierViewingAboveCurrentAndPipBelowInSlotOrder() {
+        val watching = listOf(
+            "current:" to "Current",
+            "buffered:" to "Buffered",
+            "older:" to "Older",
+            "pip2:" to "PiP 2",
+            "pip1:" to "PiP 1",
+        )
+        val display = HistoryOrder.display(
+            watching,
+            "current:" to "Current",
+            listOf("pip1:" to "PiP 1", "pip2:" to "PiP 2"),
+        )
+        assertEquals(
+            listOf("older:", "buffered:", "current:", "pip1:", "pip2:"),
+            display.map { it.first },
+        )
+        assertEquals(2, HistoryOrder.selectedIndex(display.map { it.first }, "current:"))
     }
 
     @Test fun appendsOnlyNewPipChannelsAndRespectsHistoryLimit() {
@@ -22,8 +34,9 @@ class HistoryOrderTest {
     }
 
     @Test fun keepsSelectedChannelAfterStateChanges() {
-        val sorted = HistoryOrder.sort(history, setOf("D"), setOf("A"))
-        assertEquals(2, HistoryOrder.selectedIndex(sorted.map { it.first }, "B"))
-        assertEquals(0, HistoryOrder.selectedIndex(sorted.map { it.first }, "missing"))
+        val display = HistoryOrder.display(history, "b:" to "B", listOf("a:" to "A"))
+        assertEquals(listOf("d:", "c:", "b:", "a:"), display.map { it.first })
+        assertEquals(2, HistoryOrder.selectedIndex(display.map { it.first }, "B"))
+        assertEquals(0, HistoryOrder.selectedIndex(display.map { it.first }, "missing"))
     }
 }

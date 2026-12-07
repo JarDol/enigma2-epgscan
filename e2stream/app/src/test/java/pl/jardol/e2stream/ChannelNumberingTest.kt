@@ -96,6 +96,22 @@ class ChannelNumberingTest {
     }
 
     @Test
+    fun autoModeUsesOnlyVisibleBouquetCounts() {
+        prefs.knownBouquets = listOf("A", "B", "C")
+        prefs.setBouquetCount("A", 50)
+        prefs.setBouquetCount("B", 128)
+        prefs.setBouquetCount("C", 25)
+        prefs.hiddenBouquets = setOf("B")
+        assertEquals(100, ChannelNumbering.step(prefs))
+
+        prefs.hiddenBouquets = emptySet()
+        assertEquals(1000, ChannelNumbering.step(prefs))
+
+        prefs.hiddenBouquets = setOf("A", "B", "C")
+        assertEquals(1000, ChannelNumbering.step(prefs))
+    }
+
+    @Test
     fun decoderModeRestoresReceiverNumbersAndVirtualListsStayUnnumbered() {
         prefs.knownBouquets = listOf("A")
         val a = ChannelNumbering.apply(prefs, "A", channels(3))

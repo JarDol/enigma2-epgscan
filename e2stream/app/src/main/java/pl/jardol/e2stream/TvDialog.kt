@@ -167,6 +167,7 @@ object TvDialog {
         chips2: List<Btn> = emptyList(),
         wrapChips: Boolean = false,
         screenMarginDp: Int? = null,
+        onKey: ((Dialog, KeyEvent) -> Boolean)? = null,
         content: (ctx: Context, dlg: Dialog) -> View,
     ): Dialog {
         val dlg = if (timeoutSec > 0) TimedDialog(a, timeoutSec) { onTimeout?.invoke() } else Dialog(a, R.style.TvDialog)
@@ -252,6 +253,15 @@ object TvDialog {
             }
             root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+        if (onKey != null) {
+            fun attachKey(view: View) {
+                if (view.isFocusable) view.setOnKeyListener { _, _, event ->
+                    if (event.action == KeyEvent.ACTION_DOWN) onKey(dlg, event) else false
+                }
+                if (view is ViewGroup) for (i in 0 until view.childCount) attachKey(view.getChildAt(i))
+            }
+            attachKey(root)
+        }
         dlg.setContentView(root)
         dlg.setCancelable(cancelable)
         dlg.setCanceledOnTouchOutside(false)
@@ -260,7 +270,13 @@ object TvDialog {
         open += dlg
         lastShown = java.lang.ref.WeakReference(dlg)
         dlg.setOnDismissListener { open -= dlg }
-        dlg.setOnKeyListener { _, _, e -> if (e.action == KeyEvent.ACTION_DOWN) onInput?.invoke(); false }
+        dlg.setOnKeyListener { _, _, e ->
+            if (e.action != KeyEvent.ACTION_DOWN) false
+            else {
+                onInput?.invoke()
+                onKey?.invoke(dlg, e) == true
+            }
+        }
         dlg.show()
         val width = margin?.let { (dm.widthPixels - it).coerceAtLeast(1) } ?: (dm.widthPixels * widthFrac).toInt()
         dlg.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)

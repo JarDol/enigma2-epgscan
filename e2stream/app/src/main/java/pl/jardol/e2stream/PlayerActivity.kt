@@ -1936,7 +1936,8 @@ class PlayerActivity : Activity() {
         if (prefs.channelNumbering != ChannelNumbering.AUTO) return
         val before = ChannelNumbering.step(prefs)
         val counts = prefs.bouquetCounts
-        for (b in all) {
+        val visible = all.filter { it.ref !in prefs.hiddenBouquets }.ifEmpty { all }
+        for (b in visible) {
             if (isFinishing) return
             if (b.ref in counts || ChannelNumbering.isVirtual(b.ref)) continue
             try { api.channels(b) } catch (e: Exception) { AppLog.i("numeracja: brak liczby kanałów ${b.name}: $e") }
@@ -5507,10 +5508,11 @@ class PlayerActivity : Activity() {
     private fun historyChannels(): List<Channel> {
         val now = System.currentTimeMillis() / 1000
         val background = bgChans.toList()
-        val pip = background.filter { it.pip >= 0 }.mapNotNull { it.ch?.ref }.map(OpenWebif::key).toSet()
-        val buffers = background.mapNotNull { it.ch?.ref }.map(OpenWebif::key).toMutableSet()
-        if (bufLive && tsBuf != null && !recMode) playList.getOrNull(playIndex)?.ref?.let { buffers += OpenWebif.key(it) }
-        return HistoryOrder.sort(prefs.history, buffers, pip).map { (ref, name) ->
+        val current = playList.getOrNull(playIndex)?.let { it.ref to it.name }
+        val pip = background.filter { it.pip >= 0 }.sortedBy { it.pip }.mapNotNull { bg ->
+            bg.ch?.let { it.ref to it.name }
+        }
+        return HistoryOrder.display(prefs.history, current, pip).map { (ref, name) ->
             // historia bez numerów — numer kanału należy do bukietu
             Channel(0, name, ref).also { c ->
                 val key = OpenWebif.key(ref)

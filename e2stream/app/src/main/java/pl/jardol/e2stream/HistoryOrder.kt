@@ -1,17 +1,26 @@
 package pl.jardol.e2stream
 
 internal object HistoryOrder {
-    fun sort(
+    fun display(
         history: List<Pair<String, String>>,
-        buffers: Set<String>,
-        pip: Set<String>,
-    ): List<Pair<String, String>> = history.sortedBy { (ref, _) ->
-        val key = OpenWebif.key(ref)
-        when {
-            key in pip -> 1
-            key in buffers -> 0
-            else -> 2
-        }
+        current: Pair<String, String>?,
+        pip: List<Pair<String, String>>,
+    ): List<Pair<String, String>> {
+        val rows = LinkedHashMap<String, Pair<String, String>>()
+        history.forEach { (ref, name) -> rows.putIfAbsent(OpenWebif.key(ref), ref to name) }
+        current?.let { (ref, name) -> rows.putIfAbsent(OpenWebif.key(ref), ref to name) }
+        pip.forEach { (ref, name) -> rows.putIfAbsent(OpenWebif.key(ref), ref to name) }
+
+        val currentKey = current?.first?.let(OpenWebif::key)
+        val pipKeys = pip.mapTo(HashSet()) { OpenWebif.key(it.first) }
+        val previous = rows.values.filter { (ref, _) ->
+            OpenWebif.key(ref) != currentKey && OpenWebif.key(ref) !in pipKeys
+        }.asReversed()
+        val currentRow = currentKey?.let(rows::get)?.let(::listOf).orEmpty()
+        val pipRows = pip.mapNotNull { (ref, _) -> rows[OpenWebif.key(ref)] }
+            .distinctBy { OpenWebif.key(it.first) }
+            .filter { OpenWebif.key(it.first) != currentKey }
+        return previous + currentRow + pipRows
     }
 
     fun append(history: List<Pair<String, String>>, ref: String, name: String, max: Int): List<Pair<String, String>> {

@@ -74,8 +74,10 @@ object ChannelNumbering {
     fun title(c: Channel) = label(c).let { if (it.isEmpty()) c.name else "$it   ${c.name}" }
 
     fun step(p: Prefs): Int {
-        val known = p.knownBouquets.toSet()
-        return step(p.channelNumbering, p.bouquetCounts.filterKeys { it in known }.values)
+        val known = p.knownBouquets
+        val visible = known.filterNot { it in p.hiddenBouquets }.ifEmpty { known }
+        val refs = visible.toSet()
+        return step(p.channelNumbering, p.bouquetCounts.filterKeys { it in refs }.values)
     }
 
     fun bouquetNumber(p: Prefs, ref: String): Int = bouquetNumbers(orderedRefs(p.knownBouquets, p.bouquetOrder))[ref] ?: 0

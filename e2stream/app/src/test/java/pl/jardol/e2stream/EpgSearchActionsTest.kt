@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import java.net.ServerSocket
 import java.net.SocketException
@@ -333,7 +335,7 @@ class EpgSearchActionsTest {
         assertDialogSize((metrics.widthPixels * 0.85f).toInt(), (metrics.heightPixels * 0.9f).toInt())
     }
 
-    @Test fun eitButtonFollowsSwitchAndReturnsToOriginalEvent() {
+    @Test fun eitButtonReplacesOriginalEventAndKeepsActions() {
         epg.eitOnly = true
         val channel = Channel(1, "Kanał", ref)
         val start = System.currentTimeMillis() / 1000 - 60
@@ -341,7 +343,7 @@ class EpgSearchActionsTest {
         EpgStore(activity).write(ref, listOf(base))
         epg.applyEit(channel, listOf(EitEvent(2, start, 3600, "Narciarstwo", "Opis EIT", "")), false) {}
         drain()
-        epg.showCurrentEvent(channel)
+        epg.showCurrentEvent(channel) { listOf(TvDialog.Btn("Audio"), TvDialog.Btn("Napisy")) }
         drain()
         val original = TvDialog.top()!!
         val root = original.window!!.decorView
@@ -354,15 +356,51 @@ class EpgSearchActionsTest {
         clickButton(activity.getString(R.string.epg_eit))
         val preview = TvDialog.top()!!
         assertNotSame(original, preview)
-        assertTrue(original.isShowing)
+        assertFalse(original.isShowing)
+        assertEquals((activity.resources.displayMetrics.widthPixels * 0.8f).toInt(), preview.window!!.attributes.width)
         fun containsText(view: View, text: String): Boolean =
             (view is TextView && view.text.toString() == text) ||
                 (view is ViewGroup && (0 until view.childCount).any { containsText(view.getChildAt(it), text) })
         assertTrue(containsText(preview.window!!.decorView, "Narciarstwo"))
         assertTrue(containsText(preview.window!!.decorView, "Opis EIT"))
+        assertEquals("Audio", preview.window!!.decorView.findViewWithTag<Button>("chip2_0").text.toString())
         preview.cancel()
-        assertTrue(original.isShowing)
-        assertSame(original, TvDialog.top())
+        assertFalse(original.isShowing)
+    }
+
+    @Test fun eventArrowKeysScrollDescriptionAndKeepOptionFocus() {
+        val channel = Channel(1, "Kanał", ref)
+        currentChannel = channel
+        val start = System.currentTimeMillis() / 1000 - 60
+        val body = (1..100).joinToString("\n") { "Opis audycji, wiersz $it" }
+        val event = EpgEvent(1, start, 3600, "Program", body, "", ref, channel.name)
+        epg.showEvent(event, channel, extraBtns = listOf(TvDialog.Btn("Audio"), TvDialog.Btn("PiP")))
+        shadowOf(Looper.getMainLooper()).idle()
+        val dialog = TvDialog.top()!!
+        val root = dialog.window!!.decorView
+        val scroll = root.findViewWithTag<ScrollView>("event-description-scroll")
+        val action = root.findViewWithTag<Button>("chip_0")
+        val audio = root.findViewWithTag<Button>("chip2_0")
+        assertNotNull(scroll)
+        assertNotNull(action)
+        assertNotNull(audio)
+        action!!.requestFocus()
+        val startY = scroll!!.scrollY
+
+        action.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        assertTrue(scroll.scrollY > startY)
+        assertTrue(action.hasFocus())
+
+        action.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertTrue(audio!!.hasFocus())
+        val movedY = scroll.scrollY
+        audio.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        assertTrue(scroll.scrollY < movedY)
+        assertTrue(audio.hasFocus())
+        audio.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertTrue(action.hasFocus())
     }
 
     @Test fun eitButtonIsHiddenForIdenticalDataAndOtherChannels() {

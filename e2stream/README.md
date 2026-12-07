@@ -78,7 +78,7 @@ Odtwarzacz strumieni z dekodera Enigma2 (OpenPLi / OpenWebif) dla Android TV. Wy
   operacji pozycjonowania i sprawdzania długości przy każdym małym odczycie.
   Analizator resetuje ciągłość po zmianie pozycji w nagraniu, nie traktując przewijania ani pomiaru
   długości jako utraty pakietów. Log rozdziela czas odczytu źródła i analizy TS.
-* EPG bieżącego kanału ma przyciski Start/Stop REC (gdy działa bufor), Audio, Napisy i PiP. Listy audio i napisów otwarte z EPG, menu PiP, menu buforów i okna ustawiania nagrywania korzystają z czasu bezczynności EPG wydarzenia (0 wyłącza zamykanie). Timeout zamyka tylko menu, bez zatrzymywania PiP, bufora lub nagrywania i bez automatycznego zatwierdzania akcji. Lista napisów ukrywa telegazetę, ale zachowuje napisy teletekstowe i DVB. Nazwy ścieżek zawierają język i opis nadawcy, bez PID i technicznego MIME; identyczne nazwy są numerowane.
+* EPG bieżącego kanału ma przyciski Start/Stop REC (gdy działa bufor), Audio, Napisy i PiP. W szczegółach audycji ←/→ wybierają opcje, a ↑/↓ przewijają opis bez utraty fokusu przycisków. Widok alternatywnego EPG EIT zastępuje poprzednie okno, zamiast nakładać się na nie. Listy audio i napisów otwarte z EPG, menu PiP, menu buforów i okna ustawiania nagrywania korzystają z czasu bezczynności EPG wydarzenia (0 wyłącza zamykanie). Timeout zamyka tylko menu, bez zatrzymywania PiP, bufora lub nagrywania i bez automatycznego zatwierdzania akcji. Lista napisów ukrywa telegazetę, ale zachowuje napisy teletekstowe i DVB. Nazwy ścieżek zawierają język i opis nadawcy, bez PID i technicznego MIME; identyczne nazwy są numerowane.
   Standardowe opisy ścieżek VLC (napisy DVB/teletekstowe/CC, audiodeskrypcja, dla niesłyszących/SDH, napisy wymuszone, komentarz i oryginalna) są tłumaczone na język aplikacji, także w opisach złożonych. Nierozpoznane opisy nadawcy i nazwy kodeków pozostają bez zmian. Tłumaczenie nie zmienia wyboru ani identyfikatorów ścieżek.
 * Akcje „Przełącz o…”, „Nagraj na dekoderze” i „Usuń przełączenie” wymagają potwierdzenia przed wykonaniem; przy pojedynczej akcji OK ją wykonuje, a WSTECZ anuluje lub wraca do poprzedniego widoku. Podpowiedź sterowania jest widoczna u góry okna. Po wykonaniu pokazywany jest wynik.
   Po udanym działaniu z wyników wyszukiwania lista wyników zamyka się, a komunikat pojawia się na pasku odtwarzacza.
@@ -93,7 +93,7 @@ Odtwarzacz strumieni z dekodera Enigma2 (OpenPLi / OpenWebif) dla Android TV. Wy
 * Domyślne mapowanie OK i strzałek można zmieniać osobno z paskiem kanału i bez niego.
 * Przegląd timerów nagrań dekodera z usuwaniem oraz usuwanie plików nagrań z menu długiego OK.
 * Historia przełączeń z konfigurowalnym czasem przechowywania; długie OK na zrealizowanej pozycji otwiera szczegóły z potwierdzanym usuwaniem. Jeśli nagranie z historii zostało już skasowane, szczegóły pozwalają usunąć nieaktualny wpis.
-* Ustawienia → *Bukiety: widoczne i kolejność* pozwalają ukrywać bukiety i zmieniać ich kolejność (także Historii i Nagrań). Kolejność bukietów dekodera wyznacza ich numery (ukryte zachowują numer). *Numeracja kanałów*: Auto (domyślnie), 100, 1000 lub z dekodera. Numer kanału to numer bukietu i pozycja na liście — przy zakresie 100 pierwszy bukiet ma kanały 101–199, przy 1000: 1001–1999; Auto przełącza wszystkie bukiety na 1000, gdy któryś ma ponad 99 kanałów. Kanał obecny w kilku bukietach ma w każdym inny numer; Historia i nagrania nie mają numerów.
+* Ustawienia → *Bukiety: widoczne i kolejność* pozwalają ukrywać bukiety i zmieniać ich kolejność (także Historii i Nagrań). Kolejność bukietów dekodera wyznacza ich numery (ukryte zachowują numer). *Numeracja kanałów*: Auto (domyślnie), 100, 1000 lub z dekodera. Numer kanału to numer bukietu i pozycja na liście — przy zakresie 100 pierwszy bukiet ma kanały 101–199, przy 1000: 1001–1999; Auto przełącza numerację wszystkich bukietów na 1000, gdy widoczny bukiet ma ponad 99 kanałów. Kanał obecny w kilku bukietach ma w każdym inny numer; Historia i nagrania nie mają numerów.
 * Lista kanałów i historia, które nie mieszczą się na ekranie, działają jak karuzela: zaznaczony kanał jest na środku, a lista zawija się w obie strony. Krótkie listy i nagrania pozostają zwykłymi listami.
 * Wybór widocznych bukietów, PIN do ustawień (odblokowanie na wybrany czas, wyjście z aplikacji blokuje, z opisanym wyżej wyjątkiem podczas parowania Android TV), aktualizacja aplikacji z GitHub (menu → Aktualizacja). Podczas pobierania widoczny jest jeden wskaźnik rzeczywistego postępu, który znika przed otwarciem instalatora; przy nieznanym rozmiarze pliku nie pokazuje procentu.
 * Ustawienia → Informacje i aktualizacje → *Wariant aplikacji* pozwala zainstalować wariant tylko z ExoPlayerem lub z ExoPlayerem i VLC. Aplikacja dobiera VLC do obsługiwanej architektury ARM; Android wymaga potwierdzenia instalacji. Warianty mają ten sam identyfikator i podpis, a kolejne aktualizacje zachowują wybrany wariant. Wydanie zawiera również uniwersalny APK dla starszych aktualizatorów. Samo odinstalowanie aplikacji może usunąć jej dane.
@@ -354,9 +354,10 @@ hh:mm:ss.
 ExoPlayera (z tunelowaniem i bez) i VLC; w ustawieniach odtwarzania, w menu i pod klawiszem pilota. Nie zmienia bufora
 ani nagrań — działa przy odtwarzaniu.
 
-**Historia** – ostatnio oglądane kanały ze wszystkich bukietów (do 50). Widok grupuje najpierw zwykłe bufory, potem
-kanały PiP, a na końcu pozostałe; w każdej grupie zachowana jest kolejność oglądania. Nowy kanał PiP jest dopisywany
-na końcu historii bez zmiany kolejności istniejących pozycji. Osobne okno pod klawiszem
+**Historia** – ostatnio oglądane kanały ze wszystkich bukietów (do 50). W karuzeli bieżący kanał jest na środku;
+wcześniej oglądane kanały, także używane w buforach, są nad nim (najnowszy tuż nad bieżącym), a kanały PiP pod nim
+w kolejności numerów PiP. Nowy kanał PiP jest dopisywany na końcu historii bez zmiany kolejności zapisanych pozycji.
+Osobne okno pod klawiszem
 ▼ (▲ — zwykła lista kanałów; przypisanie do zmiany w klawiszach, akcja *Lista kanałów — historia*). Dodatkowo bukiet
 „Historia” na końcu listy bukietów (◀ z pierwszego bukietu), do ukrycia w *Widocznych bukietach*.
 

@@ -2,6 +2,7 @@ package pl.jardol.e2stream
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.text.InputType
 import android.text.TextUtils
 import android.view.KeyEvent
@@ -10,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -247,12 +249,9 @@ class EpgUi(
             }
             eitAlternative(ref, ev)?.let { alternative ->
                 btns += TvDialog.Btn(a.getString(R.string.epg_eit), false) {
-                    TvDialog.panel(a, a.getString(R.string.epg_eit), a.getString(R.string.epg_hint_actions),
-                        listOf(TvDialog.Btn(a.getString(R.string.epg_close))), widthFrac = 0.8f,
-                        focusChip = true, timeoutSec = Prefs(a).actionDialogSec) { ctx, _ ->
-                        EventCard.content(ctx, alternative, ref, name,
-                            EventCard.body(alternative).ifEmpty { a.getString(R.string.epg_no_description) })
-                    }
+                    dismissEpgDialogs()
+                    showEitEvent(alternative, ref, name,
+                        btns.filterNot { it.label == a.getString(R.string.epg_eit) }, extraBtns)
                 }
             }
             if (ev.end > now()) btns += TvDialog.Btn(a.getString(R.string.epg_record_receiver)) {
@@ -307,9 +306,46 @@ class EpgUi(
         // nagłówek jak wiersz listy kanałów (ikona, kanał, tytuł, czas, postęp), niżej opis, akcje na dole
         TvDialog.panel(a, null, a.getString(R.string.epg_hint_actions), btns, screenMarginDp = 24,
             onBack = returnToSchedule, focusChip = true, timeoutSec = Prefs(a).actionDialogSec,
-            onTimeout = returnToSchedule, chips2 = extraBtns, wrapChips = true) { ctx, _ ->
+            onTimeout = returnToSchedule, chips2 = extraBtns, wrapChips = true,
+            onKey = { dlg, key -> eventPanelKey(dlg, key, btns.size, extraBtns.size) }) { ctx, _ ->
             EventCard.content(ctx, ev, ref, name, EventCard.body(ev).ifEmpty { a.getString(R.string.epg_no_description) })
         }
+    }
+
+    private fun showEitEvent(ev: EpgEvent, ref: String, name: String, buttons: List<TvDialog.Btn>, extraBtns: List<TvDialog.Btn>) {
+        val chips = buttons.ifEmpty { listOf(TvDialog.Btn(a.getString(R.string.epg_close))) }
+        TvDialog.panel(a, a.getString(R.string.epg_eit), a.getString(R.string.epg_hint_actions),
+            chips, widthFrac = 0.8f, maxH = 0.85f, focusChip = true,
+            timeoutSec = Prefs(a).actionDialogSec, chips2 = extraBtns, wrapChips = true,
+            onKey = { dlg, key -> eventPanelKey(dlg, key, chips.size, extraBtns.size) }) { ctx, _ ->
+            EventCard.content(ctx, ev, ref, name,
+                EventCard.body(ev).ifEmpty { a.getString(R.string.epg_no_description) })
+        }
+    }
+
+    private fun eventPanelKey(dlg: Dialog, event: KeyEvent, primary: Int, secondary: Int): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val root = dlg.window?.decorView ?: return false
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val scroll = root.findViewWithTag<ScrollView>("event-description-scroll") ?: return false
+                val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                val step = (scroll.height * 2 / 3).coerceAtLeast(1)
+                val max = ((scroll.getChildAt(0)?.height ?: 0) - scroll.height).coerceAtLeast(0)
+                scroll.scrollTo(scroll.scrollX, (scroll.scrollY + direction * step).coerceIn(0, max))
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val buttons = (0 until primary).mapNotNull { root.findViewWithTag<View>("chip_$it") } +
+                    (0 until secondary).mapNotNull { root.findViewWithTag<View>("chip2_$it") }
+                if (buttons.size < 2) return false
+                val focused = buttons.indexOfFirst { it.hasFocus() }
+                val delta = if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+                val next = if (focused < 0) 0 else (focused + delta + buttons.size) % buttons.size
+                return buttons[next].requestFocus()
+            }
+        }
+        return false
     }
 
     fun showScheduledEvent(timer: ZapTimers.Timer, onReturn: () -> Unit) {
