@@ -208,6 +208,7 @@ class PlayerActivity : Activity() {
     private var restarts = 0
     private var lastRestartReason = "-"
     private var failStreak = 0
+    private var playbackProblemSince = 0L
     private var restartPending = false
     private var pendingReason = ""
     private var settingsVersion = -1
@@ -485,6 +486,7 @@ class PlayerActivity : Activity() {
             AppLog.i("start: odtwarzanie uznane za działające")
         }
         failStreak = 0
+        playbackProblemSince = 0
     }
 
     private fun retryNormalStartup() {
@@ -1660,6 +1662,7 @@ class PlayerActivity : Activity() {
     private fun scheduleRestart(reason: String) {
         if (safeMode || decoderUnavailable || currentUrl == null || restartPending || encrypted ||
             vlcFailureDialog?.isShowing == true) return
+        if (playbackProblemSince == 0L) playbackProblemSince = SystemClock.elapsedRealtime()
         restartPending = true
         pendingReason = reason
         val delays = longArrayOf(0, 1000, 2000, 5000, 10_000)
@@ -1789,13 +1792,16 @@ class PlayerActivity : Activity() {
                         return@runOnUiThread
                     }
                     message.visibility = View.GONE
-                    val ci = ch.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(wantC) }.let { if (it < 0) 0 else it }
+                    val wantedIndex = ch.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(wantC) }
+                    val ci = (if (wantedIndex >= 0 && !prefs.isChannelBlocked(ch[wantedIndex].ref)) wantedIndex
+                        else ch.indexOfFirst { !prefs.isChannelBlocked(it.ref) })
                     // kanał z harmonogramu wybrany w trakcie tego startu ma pierwszeństwo przed startowym
                     val forced = scheduledAppliedRef?.takeIf { android.os.SystemClock.elapsedRealtime() - scheduledAppliedAt < 30_000 }
                     val forcedWake = forced != null && scheduledAppliedWake
                     scheduledAppliedRef = null
                     scheduledAppliedWake = false
-                    if (ch.isNotEmpty() && (scheduledChannelRef == null || shouldShowScheduledMonitor()) &&
+                    if (ci < 0 && ch.isNotEmpty()) showMessage(getString(R.string.player_no_unblocked_channels))
+                    if (ci >= 0 && (scheduledChannelRef == null || shouldShowScheduledMonitor()) &&
                         !forcedWake && (forced == null || playList.isEmpty())
                     ) {
                         playIndex = -1
@@ -1957,8 +1963,13 @@ class PlayerActivity : Activity() {
         if (banner.visibility == View.VISIBLE) playList.getOrNull(playIndex)?.let { bannerName.text = ChannelNumbering.title(it) }
     }
 
-    private fun playIn(bIdx: Int, chList: List<Channel>, index: Int) {
+    private fun playIn(bIdx: Int, chList: List<Channel>, index: Int, allowBlocked: Boolean = false) {
         if (safeMode || chList.isEmpty()) return
+        val selected = chList[((index % chList.size) + chList.size) % chList.size]
+        if (prefs.isChannelBlocked(selected.ref) && !allowBlocked) {
+            showMessage(getString(R.string.player_channel_blocked))
+            return
+        }
         if (recMode) leaveRec()
         panelOnRec = false
         tsCtl = false; tsChBar = false
@@ -1984,6 +1995,7 @@ class PlayerActivity : Activity() {
         refreshPanelRows()
 
         failStreak = 0
+        playbackProblemSince = 0
         playbackRecovery.resetVlcRestarts()
         ui.removeCallbacks(restartRunnable)
         restartPending = false
@@ -2508,7 +2520,107 @@ class PlayerActivity : Activity() {
                 else listOf(TvDialog.Btn(getString(R.string.player_bgrec_menu)) {
                     unbufferedRecMenu(c, ev, bouquetRef, channels)
                 })
-            rec + channelPipButtons(c, bouquetRef, channels)
+            rec + channelPipButtons(c, bouquetRef, channels) + channelBlockButtons(c, bouquetRef)
+        }
+    }
+
+    private fun channelBlockButtons(
+        channel: Channel,
+        bouquetRef: String?,
+        afterUnblock: (() -> Unit)? = null,
+    ): List<TvDialog.Btn> {
+        if (prefs.isChannelBlocked(channel.ref)) {
+            return listOf(TvDialog.Btn(getString(R.string.player_unblock_channel)) {
+                prefs.unblockChannel(channel.ref)
+                adapter.notifyDataSetChanged()
+                showMessage(getString(R.string.player_channel_blocked_removed, channel.name))
+                if (afterUnblock != null) {
+                    TvDialog.dismissAll()
+                    whenNoDialog { afterUnblock() }
+                }
+            })
+        }
+        if (!channelHasBlockingProblem(channel)) return emptyList()
+        return listOf(TvDialog.Btn(getString(R.string.player_block_channel)) {
+            if (prefs.isChannelBlocked(channel.ref)) return@Btn
+            if (!channelHasBlockingProblem(channel)) {
+                showMessage(getString(R.string.player_block_problem_resolved))
+                return@Btn
+            }
+            val source = bouquets.firstOrNull { it.ref == bouquetRef && !isVirtual(it.ref) }
+                ?: bouquets.getOrNull(playBouquet)?.takeIf { !isVirtual(it.ref) }
+            prefs.blockChannel(BlockedChannel(channel.ref, channel.name, source?.ref.orEmpty(), source?.name.orEmpty()))
+            val isMain = playList.getOrNull(playIndex)?.let { OpenWebif.key(it.ref) == OpenWebif.key(channel.ref) } == true
+            val backgroundStopped = bgOf(channel)?.let { bgDrop(it, "kanał zablokowany") } ?: true
+            val mainBufferProtected = isMain && bufLive && localRec != null
+            if (isMain && !recMode) {
+                if (tsMode) tsLeave()
+                stopPlayback()
+                playIndex = -1
+                if (bufLive && localRec == null) bufStop("kanał zablokowany")
+            }
+            adapter.notifyDataSetChanged()
+            showMessage(if (backgroundStopped && !mainBufferProtected) getString(R.string.player_channel_blocked_added, channel.name)
+                else getString(R.string.player_block_buffer_failed, channel.name))
+        })
+    }
+
+    private fun channelHasBlockingProblem(channel: Channel): Boolean {
+        val isCurrent = currentUrl != null && !recMode && !tsMode && playList.getOrNull(playIndex)?.let {
+            OpenWebif.key(it.ref) == OpenWebif.key(channel.ref)
+        } == true
+        return BlockedChannels.canBlock(isCurrent, encrypted, playbackProblemSince, SystemClock.elapsedRealtime())
+    }
+
+    private fun showBlockedChannels(selected: Int = 0) {
+        val channels = prefs.blockedChannels
+        if (channels.isEmpty()) {
+            showMessage(getString(R.string.player_blocked_channels_empty))
+            return
+        }
+        TvDialog.list(this, getString(R.string.player_blocked_channels),
+            channels.map { TvDialog.Item("! ${it.name}") },
+            selected = selected.coerceIn(0, channels.lastIndex),
+            hint = getString(R.string.player_blocked_channels_hint),
+            widthFrac = 0.6f,
+            wrap = true,
+            onLongPick = { index ->
+                channels.getOrNull(index)?.let { item ->
+                    val channel = Channel(0, item.name, item.ref)
+                    epg.showCurrentEvent(channel) {
+                        channelBlockButtons(channel, item.bouquetRef) { showBlockedChannels(index) }
+                    }
+                }
+                true
+            },
+        ) { index ->
+            channels.getOrNull(index)?.let(::tryBlockedChannel)
+        }
+    }
+
+    private fun tryBlockedChannel(item: BlockedChannel) {
+        val bouquet = item.bouquetRef.takeIf { it.isNotBlank() }?.let { ref ->
+            bouquets.firstOrNull { it.ref == ref } ?: Bouquet(item.bouquetName, ref)
+        }
+        if (bouquet == null) {
+            showMessage(getString(R.string.player_blocked_channel_not_found, item.name))
+            return
+        }
+        showMessage(getString(R.string.epg_loading_channels, bouquet.name))
+        io.execute {
+            val channels = try { api.channels(bouquet) } catch (e: Exception) {
+                runOnUiThread { showMessage(getString(R.string.player_channel_check_failed, e.message ?: e.javaClass.simpleName)) }
+                return@execute
+            }
+            runOnUiThread {
+                val index = channels.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(item.ref) }
+                val bouquetIndex = bouquets.indexOfFirst { it.ref == bouquet.ref }
+                when {
+                    index < 0 -> showMessage(getString(R.string.player_blocked_channel_not_found, item.name))
+                    bouquetIndex < 0 -> showMessage(getString(R.string.player_blocked_channel_not_found, item.name))
+                    else -> playIn(bouquetIndex, channels, index, allowBlocked = true)
+                }
+            }
         }
     }
 
@@ -2781,6 +2893,10 @@ class PlayerActivity : Activity() {
             if (it.isDir) pickRecording(it) else showRecordingDetails(it)
             return
         }
+        if (prefs.isChannelBlocked(l[pos].ref)) {
+            showMessage(getString(R.string.player_channel_blocked))
+            return
+        }
         if (panelPip) {
             val b = panelBouquet
             hidePanel()
@@ -2810,14 +2926,15 @@ class PlayerActivity : Activity() {
             val index = panelIndex(position)
             val c = panelList[index]
             c.rec?.let { return recRow(v, c, it, position) }
-            v.findViewById<TextView>(R.id.num).text = ChannelNumbering.label(c)
+            val blocked = prefs.isChannelBlocked(c.ref)
+            v.findViewById<TextView>(R.id.num).text = ChannelNumbering.label(c) + if (blocked) "!" else ""
             val iv = v.findViewById<android.widget.ImageView>(R.id.icon)
             Picons.show(iv, this@PlayerActivity, c.ref, prefs.picons, prefs.missingPiconLogo)
             val name = v.findViewById<TextView>(R.id.name)
             val playing = if (panelHist || bouquets.getOrNull(panelBouquet)?.ref == HIST_BOUQUET) playList.getOrNull(playIndex)?.ref?.let { OpenWebif.key(it) == OpenWebif.key(c.ref) } == true
                 else panelBouquet == playBouquet && index == playIndex
             val selected = position == list.selectedItemPosition && list.hasFocus()
-            val label = if (playing) "▶  ${c.name}" else c.name
+            val label = (if (playing) "▶  " else "") + (if (blocked) "! " else "") + c.name
             // „B” — kanał buforowany w tle (● — w trakcie zapisu z tego bufora)
             val bg = bgOf(c)
             // oglądany kanał też, gdy gra przez bufor
@@ -3540,6 +3657,13 @@ class PlayerActivity : Activity() {
 
     private fun bgSwitch(url: String, name: String): Pair<Boolean, String?> {
         if (recMode || url == tsLiveUrl && bufLive) return true to null
+        val current = playList.getOrNull(playIndex)
+        if (current != null && prefs.isChannelBlocked(current.ref)) {
+            if (tsMode) tsLeave()
+            stopPlayback()
+            if (bufLive && localRec == null) bufStop("kanał zablokowany")
+            return true to null
+        }
         // powrót na żywo: koniec ochrony bufora odłożonego na czas nagrań
         for (c in bgChans) c.parked = false
         if (!bgAllowed()) { bgDropAll("opcja wyłączona"); return true to null }
@@ -4105,6 +4229,7 @@ class PlayerActivity : Activity() {
     private fun pipAdd(ch: Channel, bIdx: Int, l: List<Channel>) {
         val rep = pipReplace
         pipReplace = null
+        if (prefs.isChannelBlocked(ch.ref)) { showMessage(getString(R.string.player_channel_blocked)); return }
         if (!pipPossible()) { showMessage(getString(R.string.pip_needs)); return }
         val url = api.streamUrl(ch)
         val cur = playList.getOrNull(playIndex)
@@ -7005,8 +7130,9 @@ class PlayerActivity : Activity() {
         if (safeMode) {
             val items = listOf(
                 getString(R.string.player_normal_start) to { retryNormalStartup() },
-                getString(R.string.message_settings) to { openSettings() },
                 getString(R.string.message_close) to { finish() },
+                getString(R.string.player_blocked_channels) to { showBlockedChannels() },
+                getString(R.string.message_settings) to { openSettings() },
             )
             TvDialog.list(this, getString(R.string.message_e2stream_safe_mode), items.map { TvDialog.Item(it.first) }, 0, widthFrac = 0.5f) { which ->
                 items[which].second()
@@ -7041,7 +7167,10 @@ class PlayerActivity : Activity() {
                     getString(R.string.pip_menu) to { showPipMenu() } else null
                 else -> getString(e.labelRes) to actions.getValue(e.id)
             }
-        } + listOf(getString(R.string.message_settings) to { openSettings() })
+        } + listOf(
+            getString(R.string.player_blocked_channels) to { showBlockedChannels() },
+            getString(R.string.message_settings) to { openSettings() },
+        )
         TvDialog.list(this, "E2Stream ${appVersion()}", items.map { TvDialog.Item(it.first) }, 0, widthFrac = 0.4f) { which ->
             items[which].second()
         }
@@ -7055,6 +7184,11 @@ class PlayerActivity : Activity() {
         onResult: ((Boolean, String) -> Unit)? = null,
     ) {
         if (safeMode) return
+        if (prefs.isChannelBlocked(ref)) {
+            showMessage(getString(R.string.player_channel_blocked))
+            onResult?.invoke(false, getString(R.string.player_channel_blocked))
+            return
+        }
         if (stillValid?.invoke() == false) {
             onResult?.invoke(false, "zdarzenie anulowane lub wygasłe")
             return
@@ -7134,7 +7268,7 @@ class PlayerActivity : Activity() {
                 TvDialog.Btn(getString(R.string.epg_audio)) { showAudioDialog(timeoutSec = prefs.actionDialogSec) },
                 TvDialog.Btn(getString(R.string.epg_subtitles)) { showSubtitleDialog() },
                 pipMenuButton(),
-            )
+            ) + channelBlockButtons(current, bouquets.getOrNull(playBouquet)?.ref)
         }
     }
 

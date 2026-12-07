@@ -369,6 +369,41 @@ class Prefs(ctx: Context) {
         if (updated != old) history = updated
     }
 
+    /** Kanały zablokowane ręcznie w EPG; zapis lokalny, bez zmian na dekoderze. */
+    internal var blockedChannels: List<BlockedChannel>
+        get() = try {
+            val array = org.json.JSONArray(s("blockedChannels", "[]"))
+            (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONObject(i) ?: return@mapNotNull null
+                val ref = item.optString("ref")
+                if (ref.isBlank()) null else BlockedChannel(
+                    ref = ref,
+                    name = item.optString("name", ref),
+                    bouquetRef = item.optString("bouquetRef"),
+                    bouquetName = item.optString("bouquetName"),
+                )
+            }
+        } catch (_: Exception) { emptyList() }
+        set(value) = putS("blockedChannels", org.json.JSONArray().apply {
+            value.forEach { channel ->
+                put(org.json.JSONObject()
+                    .put("ref", channel.ref)
+                    .put("name", channel.name)
+                    .put("bouquetRef", channel.bouquetRef)
+                    .put("bouquetName", channel.bouquetName))
+            }
+        }.toString())
+
+    internal fun isChannelBlocked(ref: String) = BlockedChannels.contains(blockedChannels, ref)
+
+    internal fun blockChannel(channel: BlockedChannel) {
+        blockedChannels = BlockedChannels.block(blockedChannels, channel)
+    }
+
+    internal fun unblockChannel(ref: String) {
+        blockedChannels = BlockedChannels.unblock(blockedChannels, ref)
+    }
+
     /** PiP (eksperymentalne) — domyślnie wyłączone; bezpiecznik wyłącza po awarii / zawieszeniu w trakcie PiP. */
     var pipEnabled: Boolean
         get() = sp.getBoolean("pipEnabled", false)
