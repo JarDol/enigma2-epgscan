@@ -570,6 +570,34 @@ class Prefs(ctx: Context) {
         get() = HashSet(sp.getStringSet("hiddenBouquets", emptySet()) ?: emptySet())
         set(v) = sp.edit().putStringSet("hiddenBouquets", HashSet(v)).apply()
 
+    /** Kolejność bukietów (referencje, także wirtualne). */
+    var bouquetOrder: List<String>
+        get() = s("bouquetOrder").split('\n').filter { it.isNotBlank() }
+        set(v) = putS("bouquetOrder", v.joinToString("\n"))
+
+    /** Numeracja kanałów: auto / 100 / 1000 / decoder. */
+    var channelNumbering: String
+        get() = s("channelNumbering", ChannelNumbering.AUTO).takeIf { it in ChannelNumbering.MODES } ?: ChannelNumbering.AUTO
+        set(v) = putS("channelNumbering", v)
+
+    /** Ostatnio odczytane bukiety dekodera (stan, do numeracji). */
+    var knownBouquets: List<String>
+        get() = s("knownBouquets").split('\n').filter { it.isNotBlank() }
+        set(v) = putS("knownBouquets", v.joinToString("\n"))
+
+    /** Liczba kanałów w bukietach (stan, do automatycznego zakresu numeracji). */
+    val bouquetCounts: Map<String, Int>
+        get() = try {
+            val o = org.json.JSONObject(s("bouquetCounts", "{}"))
+            o.keys().asSequence().associateWith { o.optInt(it) }
+        } catch (_: Exception) { emptyMap() }
+
+    @Synchronized
+    fun setBouquetCount(ref: String, count: Int) {
+        val o = try { org.json.JSONObject(s("bouquetCounts", "{}")) } catch (_: Exception) { org.json.JSONObject() }
+        putS("bouquetCounts", o.put(ref, count).toString())
+    }
+
     /** Pozycje i kolejność głównego menu podręcznego. */
     var quickMenuOrder: List<String>
         get() {

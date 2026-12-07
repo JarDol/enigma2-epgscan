@@ -35,6 +35,8 @@ class SettingsBackupTest {
         prefs.engine = "vlc"
         prefs.vlcHwMode = "dec"
         prefs.quickMenuOrder = listOf("search", "event")
+        prefs.bouquetOrder = listOf("1:7:1:0:0:0:0:0:0:0:FROM BOUQUET \"b,2\"", HIST_BOUQUET)
+        prefs.channelNumbering = ChannelNumbering.RANGE_1000
         prefs.quickMenuVisible = setOf("search", "event")
         prefs.pin = "1234"
         prefs.picons = false
@@ -48,6 +50,8 @@ class SettingsBackupTest {
         prefs.engine = "exo"
         prefs.vlcHwMode = "off"
         prefs.quickMenuOrder = emptyList()
+        prefs.bouquetOrder = emptyList()
+        prefs.channelNumbering = ChannelNumbering.AUTO
         prefs.quickMenuVisible = emptySet()
         prefs.pin = ""
         prefs.picons = true
@@ -60,6 +64,8 @@ class SettingsBackupTest {
         assertEquals("vlc", prefs.engine)
         assertEquals("dec", prefs.vlcHwMode)
         assertEquals(listOf("search", "event"), prefs.quickMenuOrder)
+        assertEquals(listOf("1:7:1:0:0:0:0:0:0:0:FROM BOUQUET \"b,2\"", HIST_BOUQUET), prefs.bouquetOrder)
+        assertEquals(ChannelNumbering.RANGE_1000, prefs.channelNumbering)
         assertEquals(setOf("search", "event"), prefs.quickMenuVisible)
         assertEquals("1234", prefs.pin)
         assertEquals(false, prefs.picons)

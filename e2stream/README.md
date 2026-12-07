@@ -93,6 +93,8 @@ Odtwarzacz strumieni z dekodera Enigma2 (OpenPLi / OpenWebif) dla Android TV. Wy
 * Domyślne mapowanie OK i strzałek można zmieniać osobno z paskiem kanału i bez niego.
 * Przegląd timerów nagrań dekodera z usuwaniem oraz usuwanie plików nagrań z menu długiego OK.
 * Historia przełączeń z konfigurowalnym czasem przechowywania; długie OK na zrealizowanej pozycji otwiera szczegóły z potwierdzanym usuwaniem. Jeśli nagranie z historii zostało już skasowane, szczegóły pozwalają usunąć nieaktualny wpis.
+* Ustawienia → *Bukiety: widoczne i kolejność* pozwalają ukrywać bukiety i zmieniać ich kolejność (także Historii i Nagrań). Kolejność bukietów dekodera wyznacza ich numery (ukryte zachowują numer). *Numeracja kanałów*: Auto (domyślnie), 100, 1000 lub z dekodera. Numer kanału to numer bukietu i pozycja na liście — przy zakresie 100 pierwszy bukiet ma kanały 101–199, przy 1000: 1001–1999; Auto przełącza wszystkie bukiety na 1000, gdy któryś ma ponad 99 kanałów. Kanał obecny w kilku bukietach ma w każdym inny numer; Historia i nagrania nie mają numerów.
+* Lista kanałów i historia, które nie mieszczą się na ekranie, działają jak karuzela: zaznaczony kanał jest na środku, a lista zawija się w obie strony. Krótkie listy i nagrania pozostają zwykłymi listami.
 * Wybór widocznych bukietów, PIN do ustawień (odblokowanie na wybrany czas, wyjście z aplikacji blokuje, z opisanym wyżej wyjątkiem podczas parowania Android TV), aktualizacja aplikacji z GitHub (menu → Aktualizacja). Podczas pobierania widoczny jest jeden wskaźnik rzeczywistego postępu, który znika przed otwarciem instalatora; przy nieznanym rozmiarze pliku nie pokazuje procentu.
 * Ustawienia → Informacje i aktualizacje → *Wariant aplikacji* pozwala zainstalować wariant tylko z ExoPlayerem lub z ExoPlayerem i VLC. Aplikacja dobiera VLC do obsługiwanej architektury ARM; Android wymaga potwierdzenia instalacji. Warianty mają ten sam identyfikator i podpis, a kolejne aktualizacje zachowują wybrany wariant. Wydanie zawiera również uniwersalny APK dla starszych aktualizatorów. Samo odinstalowanie aplikacji może usunąć jej dane.
 * Język interfejsu: polski, angielski lub automatycznie według języka systemu; wybór jest zapisywany w kopii ustawień urządzenia.
@@ -161,7 +163,7 @@ Ustawienia → Synchronizacja: nazwa odbiornika, synchronizuj teraz, przenieś u
 | GUIDE / EPG | Multi EPG |
 | SEARCH | szukaj w EPG |
 | MENU | menu |
-| cyfry | wybór numeru kanału (OK zatwierdza od razu) |
+| cyfry | skok do numeru kanału z dowolnego bukietu, także przy otwartej liście (OK zatwierdza od razu) |
 | LAST / ⏮ | poprzedni kanał |
 | REC | nagraj (nagranie lokalne; w trakcie — zakończenie nagrania) |
 | WSTECZ ×2 | wyjście |
@@ -198,7 +200,7 @@ obok katalogu bufora (ten sam nośnik); po zakończeniu nagrania timeshift zaczy
 Podczas nagrywania pasek pokazuje *● REC*, a pierwszą pozycją menu długiego OK jest *Zatrzymaj nagrywanie*. Nagranie kończy się
 też przy zmianie kanału, wyjściu z aplikacji, po limicie jednego nagrania (1–6 h, domyślnie 3 h) i po osiągnięciu limitu miejsca
 (domyślnie 70% pojemności nośnika — reszta dla timeshiftu). W pamięci urządzenia nagrania wymagają osobnej zgody.
-Nagrania są w bukiecie *Nagrania lokalne* (wznawianie, opis z EPG, długie OK → Odtwórz / Eksportuj do jednego pliku .ts / Usuń); można go ukryć w *Widoczne bukiety*. Przy kolejnym otwarciu lista jest pokazywana z pamięci i odświeżana w tle; pierwsze otwarcie nadal odczytuje nośnik.
+Nagrania są w bukiecie *Nagrania lokalne* (wznawianie, opis z EPG, długie OK → Odtwórz / Eksportuj do jednego pliku .ts / Usuń); można go ukryć w *Bukiety: widoczne i kolejność*. Przy kolejnym otwarciu lista jest pokazywana z pamięci i odświeżana w tle; pierwsze otwarcie nadal odczytuje nośnik.
 Bufor timeshiftu na bieżąco zapisuje kolejne audycje kanału (z EPG, a przy włączonym EIT — z EIT ze strumienia). Nagranie
 *bufor do teraz* / *do zmiany kanału* dostaje spis audycji z czasami od początku nagrania i ich opisy, a w tytule — kanał,
 godziny i nazwy audycji. Podczas odtwarzania każdego nagrania lokalnego przytrzymane OK otwiera menu: *Odtwórz od początku*,

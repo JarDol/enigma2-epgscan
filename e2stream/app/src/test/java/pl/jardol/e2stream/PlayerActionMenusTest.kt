@@ -208,14 +208,14 @@ class PlayerActionMenusTest {
         assertEquals(0, get<ListView>("list").selectedItemPosition)
     }
 
-    @Test fun openingChannelListPutsPlayingChannelAtTop() {
-        val channels = (0 until 12).map { Channel(it + 1, "Kanał $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
+    @Test fun openingChannelListCentresPlayingChannelInCarousel() {
+        val channels = (0 until 40).map { Channel(it + 1, "Kanał $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
         set("playList", channels)
         val channelList = get<ListView>("list")
         fun layout() {
             shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
         }
-        for (index in listOf(8, channels.lastIndex)) {
+        for (index in listOf(8, 0, channels.lastIndex)) {
             set("playIndex", 1)
             call("showPanel")
             layout()
@@ -224,24 +224,56 @@ class PlayerActionMenusTest {
             call("hidePanel")
             set("playIndex", index)
             call("showPanel")
-            layout()
-            layout()
-            layout()
-            layout()
-            assertEquals(index, channelList.selectedItemPosition)
-            assertEquals(index, channelList.firstVisiblePosition)
-            assertEquals(channelList.paddingTop, channelList.getChildAt(0).top)
+            repeat(4) { layout() }
+            assertTrue(get<Boolean>("panelCarousel"))
+            assertEquals(index, channelList.selectedItemPosition % channels.size)
+            val sel = channelList.selectedView!!
+            assertTrue(kotlin.math.abs(sel.top - (channelList.height - sel.height) / 2) <= 1)
             assertEquals(channels, get<List<Channel>>("panelList"))
         }
-        assertFalse(channelList.adapter.isEnabled(channels.size))
         channelList.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
         layout()
-        assertEquals(0, channelList.selectedItemPosition)
-        call("panelBouquetStep", 1)
+        assertEquals(0, channelList.selectedItemPosition % channels.size)
+        channelList.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
         layout()
-        assertEquals(0, channelList.adapter.getView(channels.size, null, channelList).layoutParams.height)
+        assertEquals(channels.lastIndex, channelList.selectedItemPosition % channels.size)
     }
 
+    @Test fun typedChannelNumberJumpsToChannelOrReportsMissingOne() {
+        set("safeMode", false)
+        prefs.messageBar = true
+        prefs.knownBouquets = listOf("bouquet")
+        val channels = ChannelNumbering.apply(prefs, "bouquet", listOf(main, other))
+        assertEquals(listOf(101, 102), channels.map { it.num })
+        set("playList", channels)
+        set("playBouquet", 0)
+        set("playIndex", 0)
+        set("numberBuffer", "102")
+        // Robolectric nie ma powierzchni wideo — start strumienia pada po przełączeniu stanu kanału
+        runCatching { call("commitNumber") }
+        assertEquals(1, get<Int>("playIndex"))
+        assertEquals(other.ref, prefs.lastChannel)
+        set("safeMode", true)
+        for (missing in listOf("205", "199", "99")) {
+            set("numberBuffer", missing)
+            call("commitNumber")
+            drain()
+            assertEquals(1, get<Int>("playIndex"))
+            assertEquals(activity.getString(R.string.player_missing_number, missing.toInt()),
+                get<TextView>("message").text.toString())
+        }
+    }
+    @Test fun shortChannelListStaysAPlainListWithoutCarousel() {
+        val channels = (0 until 3).map { Channel(it + 1, "Kanał $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
+        set("playList", channels)
+        set("playIndex", 2)
+        call("showPanel")
+        repeat(3) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS) }
+        val channelList = get<ListView>("list")
+        assertFalse(get<Boolean>("panelCarousel"))
+        assertEquals(channels.size, channelList.adapter.count)
+        assertEquals(2, channelList.selectedItemPosition)
+    }
     @Test fun channelListDoesNotOverrideNavigationWhileOpening() {
         val channels = (0 until 12).map { Channel(it + 1, "Kanał $it", "1:0:1:${it + 100}:456:789:0:0:0:0:") }
         set("playList", channels)
@@ -1227,26 +1259,26 @@ class PlayerActionMenusTest {
         layout()
         channelList.setSelection(0); layout()
         key(KeyEvent.KEYCODE_DPAD_UP)
-        assertEquals(24, channelList.selectedItemPosition)
+        assertEquals(24, channelList.selectedItemPosition % 25)
         key(KeyEvent.KEYCODE_DPAD_DOWN)
-        assertEquals(0, channelList.selectedItemPosition)
+        assertEquals(0, channelList.selectedItemPosition % 25)
         key(KeyEvent.KEYCODE_PAGE_DOWN)
-        assertEquals(10, channelList.selectedItemPosition)
+        assertEquals(10, channelList.selectedItemPosition % 25)
         key(KeyEvent.KEYCODE_CHANNEL_DOWN)
-        assertEquals(20, channelList.selectedItemPosition)
+        assertEquals(20, channelList.selectedItemPosition % 25)
         key(KeyEvent.KEYCODE_PAGE_DOWN)
-        assertEquals(24, channelList.selectedItemPosition)
+        assertEquals(5, channelList.selectedItemPosition % 25)
         prefs.listKeyMap = "${KeyEvent.KEYCODE_DPAD_UP}=PAGE_UP,${KeyEvent.KEYCODE_DPAD_DOWN}=NONE"
         key(KeyEvent.KEYCODE_DPAD_UP)
-        assertEquals(14, channelList.selectedItemPosition)
+        assertEquals(20, channelList.selectedItemPosition % 25)
         key(KeyEvent.KEYCODE_DPAD_DOWN)
-        assertEquals(14, channelList.selectedItemPosition)
+        assertEquals(20, channelList.selectedItemPosition % 25)
         assertEquals(Act.CH_UP, KeyMap.load(prefs)[KeyEvent.KEYCODE_DPAD_UP])
         set("panelHist", true)
         key(KeyEvent.KEYCODE_DPAD_UP)
-        assertEquals(4, channelList.selectedItemPosition)
+        assertEquals(10, channelList.selectedItemPosition % 25)
         key(KeyEvent.KEYCODE_DPAD_LEFT)
-        assertEquals(4, channelList.selectedItemPosition)
+        assertEquals(10, channelList.selectedItemPosition % 25)
     }
 
     @Test fun selectedChannelPipMenuRechecksStateAndKeepsSelection() {

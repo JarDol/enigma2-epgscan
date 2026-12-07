@@ -67,7 +67,7 @@
     <string name="player_recording_controls">◀ ▶ ±%1$s   ▲ ▼ ±%2$s   OK pause   BACK return to TV</string>
     <string name="player_recordings_folder">Recordings folder</string>
     <string name="player_next_event">Next  %1$s  %2$s</string>
-    <string name="player_missing_number">No channel %1$d in bouquet</string>
+    <string name="player_missing_number">No channel %1$d</string>
     <string name="player_schedule_message">Schedule: %1$s — %2$s</string>
     <string name="player_recording_search">Looking for recording: %1$s</string>
     <string name="player_recording_search_failed">Could not search for recording</string>

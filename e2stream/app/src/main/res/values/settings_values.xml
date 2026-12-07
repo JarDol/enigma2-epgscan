@@ -39,6 +39,10 @@
     <string name="settings_hide_item">Ukryj pozycję</string>
     <string name="settings_show_item">Pokaż pozycję</string>
     <string name="settings_move_up">Przesuń wyżej</string>
+    <string name="settings_numbering_auto">Automatycznie (101… albo 1001…)</string>
+    <string name="settings_numbering_100">Bukiet × 100 (101, 102…)</string>
+    <string name="settings_numbering_1000">Bukiet × 1000 (1001, 1002…)</string>
+    <string name="settings_numbering_decoder">Z dekodera</string>
     <string name="settings_move_down">Przesuń niżej</string>
     <string name="settings_refresh_unchanged">bez zmian</string>
     <string name="settings_refresh_50">zawsze 50 Hz</string>

@@ -67,7 +67,7 @@
     <string name="player_recording_controls">◀ ▶ ±%1$s   ▲ ▼ ±%2$s   OK pauza   WSTECZ powrót do TV</string>
     <string name="player_recordings_folder">Katalog nagrań</string>
     <string name="player_next_event">Następnie  %1$s  %2$s</string>
-    <string name="player_missing_number">Brak kanału %1$d w bukiecie</string>
+    <string name="player_missing_number">Brak kanału %1$d</string>
     <string name="player_schedule_message">Harmonogram: %1$s — %2$s</string>
     <string name="player_recording_search">Szukam nagrania: %1$s</string>
     <string name="player_recording_search_failed">Nie udało się wyszukać nagrania</string>

@@ -255,6 +255,17 @@ class SettingsActivity : Activity() {
             }
         },
         Item.Action(getString(R.string.setting_visible_bouquets), { if (p.hiddenBouquets.isEmpty()) getString(R.string.settings_all) else getString(R.string.settings_hidden_count, p.hiddenBouquets.size) }) { chooseBouquets() },
+        Item.Action(getString(R.string.setting_channel_numbering), { numberingLabel(p.channelNumbering) }) {
+            val modes = ChannelNumbering.MODES
+            TvDialog.single(this, getString(R.string.setting_channel_numbering), modes.map { numberingLabel(it) },
+                modes.indexOf(p.channelNumbering).coerceAtLeast(0)) { w ->
+                if (p.channelNumbering != modes[w]) {
+                    p.channelNumbering = modes[w]
+                    markChanged("numeracja kanałów = ${modes[w]}")
+                    items = buildItems(); refresh()
+                }
+            }
+        },
         Item.Action(getString(R.string.setting_menu_items_and_order)) { showQuickMenuSettings() },
         Item.Action(getString(R.string.setting_remote_control_key_mapping)) { showKeyMap() },
         Item.Action(getString(R.string.setting_list_key_mapping)) { showListKeyMap() },
@@ -1697,15 +1708,51 @@ class SettingsActivity : Activity() {
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (list.isNullOrEmpty()) { toast(getString(R.string.message_could_not_load_bouquets_from_the_receiver)); return@runOnUiThread }
-                val hidden = p.hiddenBouquets
-                val checked = BooleanArray(list.size) { list[it].ref !in hidden }
-                TvDialog.multi(this, getString(R.string.receiver_visible_bouquets), list.map { it.name }, checked) { st ->
-                    p.hiddenBouquets = list.indices.filter { !st[it] }.map { list[it].ref }.toSet()
-                    markChanged("bukiety: ukryte ${p.hiddenBouquets.size}")
-                }
+                showBouquetSettings(ChannelNumbering.ordered(list, p.bouquetOrder) { it.ref }.toMutableList())
             }
         }.start()
     }
+
+    /** Bukiety: widoczność i kolejność (kolejność wyznacza numery bukietów i kanałów). */
+    private fun showBouquetSettings(entries: MutableList<Bouquet>, selected: Int = 0) {
+        val hidden = p.hiddenBouquets
+        val numbers = ChannelNumbering.bouquetNumbers(entries.map { it.ref })
+        val rows = entries.map { b ->
+            val no = numbers[b.ref]?.let { "$it." } ?: "—"
+            TvDialog.Item(b.name, "$no  ${getString(if (b.ref in hidden) R.string.settings_hidden else R.string.settings_visible)}")
+        }
+        TvDialog.list(this, getString(R.string.receiver_visible_bouquets), rows, selected.coerceIn(rows.indices),
+            hint = getString(R.string.settings_options_hint), widthFrac = 0.6f) { index ->
+            val entry = entries[index]
+            val options = buildList {
+                add(if (entry.ref in hidden) R.string.settings_show_item else R.string.settings_hide_item)
+                if (index > 0) add(R.string.settings_move_up)
+                if (index < entries.lastIndex) add(R.string.settings_move_down)
+            }
+            TvDialog.list(this, entry.name, options.map { TvDialog.Item(getString(it)) },
+                hint = getString(R.string.epg_hint_actions), widthFrac = 0.5f) { choice ->
+                val h = p.hiddenBouquets.toMutableSet()
+                when (options[choice]) {
+                    R.string.settings_hide_item -> h.add(entry.ref)
+                    R.string.settings_show_item -> h.remove(entry.ref)
+                    R.string.settings_move_up -> entries.add(index - 1, entries.removeAt(index))
+                    R.string.settings_move_down -> entries.add(index + 1, entries.removeAt(index))
+                }
+                p.hiddenBouquets = h
+                p.bouquetOrder = entries.map { it.ref }
+                markChanged("bukiety: ${entry.name} ${getString(options[choice]).lowercase()}")
+                items = buildItems(); refresh()
+                showBouquetSettings(entries, entries.indexOfFirst { it.ref == entry.ref })
+            }
+        }
+    }
+
+    private fun numberingLabel(mode: String) = getString(when (mode) {
+        ChannelNumbering.RANGE_100 -> R.string.settings_numbering_100
+        ChannelNumbering.RANGE_1000 -> R.string.settings_numbering_1000
+        ChannelNumbering.DECODER -> R.string.settings_numbering_decoder
+        else -> R.string.settings_numbering_auto
+    })
 
     /** Wybór kanału startowego: bukiet → kanał. */
     private fun chooseStartChannel() {
@@ -1725,7 +1772,7 @@ class SettingsActivity : Activity() {
                             runOnUiThread {
                                 if (ch.isEmpty()) { toast(getString(R.string.message_empty_bouquet)); return@runOnUiThread }
                                 val cur = ch.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(p.startChannel) }
-                                TvDialog.single(this, getString(R.string.receiver_start_channel, bq[bi].name), ch.map { "${it.num}  ${it.name}" }, cur) { ci ->
+                                TvDialog.single(this, getString(R.string.receiver_start_channel, bq[bi].name), ch.map { ChannelNumbering.title(it) }, cur) { ci ->
                                     p.startBouquet = bq[bi].ref
                                     p.startChannel = ch[ci].ref
                                     p.startChannelName = "${ch[ci].name} (${bq[bi].name})"

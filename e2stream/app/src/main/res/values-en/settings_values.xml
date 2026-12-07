@@ -40,6 +40,10 @@
     <string name="settings_hide_item">Hide item</string>
     <string name="settings_show_item">Show item</string>
     <string name="settings_move_up">Move up</string>
+    <string name="settings_numbering_auto">Automatic (101… or 1001…)</string>
+    <string name="settings_numbering_100">Bouquet × 100 (101, 102…)</string>
+    <string name="settings_numbering_1000">Bouquet × 1000 (1001, 1002…)</string>
+    <string name="settings_numbering_decoder">From receiver</string>
     <string name="settings_move_down">Move down</string>
     <string name="settings_refresh_unchanged">unchanged</string>
     <string name="settings_refresh_50">always 50 Hz</string>

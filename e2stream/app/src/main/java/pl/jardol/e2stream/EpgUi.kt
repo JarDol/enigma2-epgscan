@@ -170,7 +170,7 @@ class EpgUi(
             val v = convertView ?: a.layoutInflater.inflate(if (multi) R.layout.item_multi_epg else R.layout.item_epg, parent, false)
             UiScale.apply(v, UiScale.pct(Prefs(a).uiEpgFont))
             val r = rows[position]
-            if (multi) v.findViewById<TextView>(R.id.channel_number).text = requireNotNull(r.ch).num.toString()
+            if (multi) v.findViewById<TextView>(R.id.channel_number).text = ChannelNumbering.label(requireNotNull(r.ch))
             v.findViewById<TextView>(R.id.left).apply {
                 text = r.left
                 maxLines = if (multi) 2 else 3
@@ -466,7 +466,7 @@ class EpgUi(
                     Row(eventTime.dayAndRange(it.begin, it.end), it.title, epgDescriptionPreview(it.shortDesc, it.longDesc) + progress(it), it, ch)
                 }
                 val adapter = RowAdapter(rows)
-                bigList("EPG: ${ch.num} ${ch.name}",
+                bigList("EPG: ${ChannelNumbering.title(ch)}",
                     adapter,
                     hint = a.getString(R.string.epg_hint_pages),
                     timeoutSec = Prefs(a).epgChannelSec,
@@ -517,7 +517,7 @@ class EpgUi(
                         host.message(a.getString(R.string.epg_no_channels, bouquet.name))
                     } else {
                         TvDialog.list(a, a.getString(R.string.epg_choose_channel, bouquet.name),
-                            channels.map { TvDialog.Item("${it.num}  ${it.name}") },
+                            channels.map { TvDialog.Item(ChannelNumbering.title(it)) },
                             selected = channels.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(current.ref) }.coerceAtLeast(0),
                             hint = a.getString(R.string.epg_hint_show), widthFrac = 0.7f, wrap = true) { channelIndex ->
                             TvDialog.dismissAll()

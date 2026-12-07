@@ -202,8 +202,6 @@ class PlayerActivity : Activity() {
     private var localPanelCache: Pair<String, List<Channel>>? = null
     private var panelLoadGeneration = 0
     private val adapter = ChannelAdapter()
-    private lateinit var channelListSpacer: View
-    private var channelListSpacerActive = false
     private var panelPositionGeneration = 0
 
     private var currentUrl: String? = null
@@ -219,6 +217,7 @@ class PlayerActivity : Activity() {
     private var vlcFailureDialog: Dialog? = null
     private var numberBuffer = ""
     private var suppressOkUp = false
+    private var swallowNumberOkUp = false
     private var okAction = Act.DEFAULT_OK
     private val backExit = DoubleBackExit()
     @Volatile private var streamGen = 0
@@ -336,7 +335,7 @@ class PlayerActivity : Activity() {
         infoBox = findViewById(R.id.infoBox)
         list.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                panelList.getOrNull(pos)?.let { showInfo(it) }
+                panelList.getOrNull(panelIndex(pos))?.let { showInfo(it) }
             }
             override fun onNothingSelected(p: android.widget.AdapterView<*>?) {
                 if (panelList.isEmpty()) clearPanelInfo()
@@ -346,35 +345,25 @@ class PlayerActivity : Activity() {
         stats = findViewById(R.id.stats)
         message = findViewById(R.id.message)
 
-        channelListSpacer = View(this).apply {
-            layoutParams = android.widget.AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0)
-        }
-        list.addFooterView(channelListSpacer, null, false)
         list.adapter = adapter
-        list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (channelListSpacerActive && bottom - top != oldBottom - oldTop) {
-                channelListSpacer.layoutParams.height = bottom - top
-                channelListSpacer.requestLayout()
-            }
-        }
         // dotyk (tablet/telefon): stuknięcie = lista kanałów, przytrzymanie = menu
         playerView.setOnClickListener { if (panel.visibility == View.VISIBLE) hidePanel() else showPanel() }
         playerView.setOnLongClickListener { showQuickMenu(); true }
-        list.setOnItemClickListener { _, _, pos, _ -> onPanelPick(pos) }
-        // karuzela: z ostatniego kanału w dół na pierwszy, z pierwszego w górę na ostatni
+        list.setOnItemClickListener { _, _, pos, _ -> onPanelPick(panelIndex(pos)) }
+        // karuzela: długa lista bez końca, zaznaczenie na środku; krótka — z ostatniego w dół na pierwszy i odwrotnie
         list.setOnKeyListener { _, code, ev ->
             if (ev.action != KeyEvent.ACTION_DOWN || panelList.isEmpty()) return@setOnKeyListener false
-            val pos = list.selectedItemPosition
+            val pos = panelIndex()
             when {
-                code == KeyEvent.KEYCODE_DPAD_DOWN && pos >= panelList.size - 1 -> { list.setSelection(0); true }
-                code == KeyEvent.KEYCODE_DPAD_UP && pos == 0 -> { list.setSelection(panelList.size - 1); true }
+                code == KeyEvent.KEYCODE_DPAD_DOWN && (panelCarousel || pos >= panelList.size - 1) -> { movePanel(1); true }
+                code == KeyEvent.KEYCODE_DPAD_UP && (panelCarousel || pos == 0) -> { movePanel(-1); true }
                 else -> false
             }
         }
         // długie OK na liście: opis bieżącej audycji zaznaczonego kanału
         list.isLongClickable = true
         list.setOnItemLongClickListener { _, _, pos, _ ->
-            panelList.getOrNull(pos)?.let { c ->
+            panelList.getOrNull(panelIndex(pos))?.let { c ->
                 val r = c.rec
                 if (r == null) showPanelEvent(c)
                 else if (!r.isDir) showRecordingActions(r)
@@ -1087,7 +1076,7 @@ class PlayerActivity : Activity() {
                     historyEpgCache[key] = event
             }
             adapter.notifyDataSetChanged()
-            if (panel.visibility == View.VISIBLE) panelList.getOrNull(list.selectedItemPosition)?.let {
+            if (panel.visibility == View.VISIBLE) panelList.getOrNull(panelIndex())?.let {
                 if (OpenWebif.key(it.ref) == OpenWebif.key(ch.ref)) showInfo(it)
             }
             if (banner.visibility == View.VISIBLE && tsChBar) showBanner(ch)
@@ -1822,6 +1811,7 @@ class PlayerActivity : Activity() {
                     }
                     applyScheduledChannel()
                 }
+                fillChannelCounts(all)
             } catch (e: Exception) {
                 if (generation != startupProbeGeneration || isFinishing) return@execute
                 AppLog.i("błąd połączenia z OpenWebif: $e")
@@ -1929,11 +1919,41 @@ class PlayerActivity : Activity() {
                     val i = bouquets.indexOfFirst { it.ref == curRef }
                     playBouquet = if (i >= 0) i else 0
                     AppLog.i("bukiety: ${bq.size} z ${all.size} widocznych")
+                    renumberLoaded()
                 }
+                fillChannelCounts(all)
             } catch (e: Exception) {
                 AppLog.i("bukiety: odświeżenie nieudane $e")
             }
         }
+    }
+
+    /**
+     * Tryb automatyczny potrzebuje liczby kanałów każdego bukietu (zakres 100 albo 1000).
+     * Brakujące liczby pobiera w tle; gdy zakres się zmieni — numery list na ekranie od nowa.
+     */
+    private fun fillChannelCounts(all: List<Bouquet>) {
+        if (prefs.channelNumbering != ChannelNumbering.AUTO) return
+        val before = ChannelNumbering.step(prefs)
+        val counts = prefs.bouquetCounts
+        for (b in all) {
+            if (isFinishing) return
+            if (b.ref in counts || ChannelNumbering.isVirtual(b.ref)) continue
+            try { api.channels(b) } catch (e: Exception) { AppLog.i("numeracja: brak liczby kanałów ${b.name}: $e") }
+        }
+        if (ChannelNumbering.step(prefs) != before) runOnUiThread { if (!isFinishing) renumberLoaded() }
+    }
+
+    /** Numery kanałów list już wczytanych (po zmianie kolejności, trybu lub zakresu numeracji). */
+    private fun renumberLoaded() {
+        val playRef = bouquets.getOrNull(playBouquet)?.ref
+        if (playRef != null && playList.none { it.rec != null }) ChannelNumbering.apply(prefs, playRef, playList)
+        val panelRef = bouquets.getOrNull(panelBouquet)?.ref
+        if (panelRef != null && panelList !== playList && panelList.none { it.rec != null }) {
+            ChannelNumbering.apply(prefs, panelRef, panelList)
+        }
+        adapter.notifyDataSetChanged()
+        if (banner.visibility == View.VISIBLE) playList.getOrNull(playIndex)?.let { bannerName.text = ChannelNumbering.title(it) }
     }
 
     private fun playIn(bIdx: Int, chList: List<Channel>, index: Int) {
@@ -2095,7 +2115,6 @@ class PlayerActivity : Activity() {
     private var panelPip = false
 
     private fun showHistory() {
-        removeChannelListSpacer()
         if (bouquets.isEmpty() || recMode) { showPanel(); return }
         val h = historyChannels()
         if (h.isEmpty()) { showPanel(); return }
@@ -2109,6 +2128,7 @@ class PlayerActivity : Activity() {
         banner.visibility = View.GONE
         list.requestFocus()
         loadPanelEpg()
+        centreAfterLayout()
     }
 
     private fun showPanel() {
@@ -2119,11 +2139,6 @@ class PlayerActivity : Activity() {
         if ((recMode || panelOnRec) && bouquets.any { it.ref == recBqRef }) { showRecordings(); return }
         panelBouquet = playBouquet
         panelList = playList
-        if (panelList.isNotEmpty()) {
-            channelListSpacerActive = true
-            channelListSpacer.layoutParams.height = list.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-            channelListSpacer.requestLayout()
-        }
         refreshPanel(playIndex.coerceAtLeast(0))
         panel.visibility = View.VISIBLE
         resetPanelTimer()
@@ -2131,29 +2146,10 @@ class PlayerActivity : Activity() {
         list.requestFocus()
         loadPanelEpg()
         playList.getOrNull(playIndex)?.let { showInfo(it) }
-        if (panelList.isNotEmpty()) {
-            val channels = panelList
-            val selected = playIndex.coerceIn(0, channels.lastIndex)
-            val generation = ++panelPositionGeneration
-            list.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
-                private var attempts = 0
-                override fun onGlobalLayout() {
-                    val valid = panel.visibility == View.VISIBLE && panelList === channels && channelListSpacerActive &&
-                        panelPositionGeneration == generation && list.selectedItemPosition == selected
-                    val aligned = list.firstVisiblePosition == selected && list.getChildAt(0)?.top == list.listPaddingTop
-                    if (!valid || aligned || attempts == 3) {
-                        if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                    } else {
-                        attempts++
-                        list.setSelectionFromTop(selected, 0)
-                    }
-                }
-            })
-        }
+        centreAfterLayout()
     }
 
     private fun hidePanel() {
-        removeChannelListSpacer()
         panelPip = false
         panelTimer.setActive(false)
         panel.visibility = View.GONE
@@ -2452,6 +2448,16 @@ class PlayerActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) { panelPositionGeneration++; notePilotInput(); resetPanelTimer(); sleepInput() }
+        if (event.keyCode.let { isOk(it) } && event.action == KeyEvent.ACTION_UP && swallowNumberOkUp) {
+            swallowNumberOkUp = false
+            return true
+        }
+        if (numberBuffer.isNotEmpty() && isOk(event.keyCode) && ::panel.isInitialized &&
+            panel.visibility == View.VISIBLE && TvDialog.top() == null) {
+            // OK zatwierdza wpisywany numer zamiast wyboru zaznaczonego kanału
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { swallowNumberOkUp = true; commitNumber() }
+            return true
+        }
         if (isChannelPanel() && TvDialog.top() == null && event.keyCode !in KeyMap.fixed) {
             val action = ListKeyMap.load(prefs)[event.keyCode]
             if (action != null) {
@@ -2471,15 +2477,15 @@ class PlayerActivity : Activity() {
             (panelHist || !isRecRef(bouquets.getOrNull(panelBouquet)?.ref))
 
     private fun performListAction(action: ListAct) {
-        val pos = list.selectedItemPosition
+        val pos = panelIndex()
         when (action) {
             ListAct.NONE -> Unit
-            ListAct.UP -> if (panelList.isNotEmpty()) list.setSelection(if (pos <= 0) panelList.lastIndex else pos - 1)
-            ListAct.DOWN -> if (panelList.isNotEmpty()) list.setSelection(if (pos < 0 || pos >= panelList.lastIndex) 0 else pos + 1)
+            ListAct.UP -> movePanel(-1)
+            ListAct.DOWN -> movePanel(1)
             ListAct.BOUQUET_PREV -> panelBouquetStep(-1)
             ListAct.BOUQUET_NEXT -> panelBouquetStep(1)
-            ListAct.PAGE_UP -> if (panelList.isNotEmpty()) list.setSelection(maxOf(0, pos - 10))
-            ListAct.PAGE_DOWN -> if (panelList.isNotEmpty()) list.setSelection(minOf(panelList.lastIndex, maxOf(0, pos) + 10))
+            ListAct.PAGE_UP -> movePanel(-10)
+            ListAct.PAGE_DOWN -> movePanel(10)
             ListAct.EVENT -> panelList.getOrNull(pos)?.let { showPanelEvent(it) }
             ListAct.EPG -> panelList.getOrNull(pos)?.let { showChannelEpg(it) }
             ListAct.PIP -> panelList.getOrNull(pos)?.let { showChannelPipMenu(it) }
@@ -2586,20 +2592,99 @@ class PlayerActivity : Activity() {
         val sub = if (bn?.ref == REC_REF && recStack.isNotEmpty()) "  ›  " + recDir.trimEnd('/').substringAfterLast('/') else ""
         panelTitle.text = if (panelHist) getString(R.string.player_history)
             else (if (panelPip) getString(R.string.pip_pick_title) + ":   " else "") + "◀  ${bn?.name ?: ""}$sub  ▶"
+        panelCarousel = carouselFits(panelList)
         adapter.notifyDataSetChanged()
-        if (panelList.isNotEmpty()) list.setSelection(sel.coerceIn(0, panelList.size - 1))
+        if (panelList.isNotEmpty()) selectPanel(sel)
         else clearPanelInfo()
     }
 
-    private fun removeChannelListSpacer() {
-        channelListSpacerActive = false
-        channelListSpacer.layoutParams.height = 0
-        channelListSpacer.requestLayout()
+    /** Lista kanałów jako karuzela (bez końca w obie strony) — tylko gdy nie mieści się na ekranie. */
+    private var panelCarousel = false
+    private var panelRowHeight = 0
+
+    private fun carouselFits(l: List<Channel>): Boolean {
+        if (l.isEmpty() || l.any { it.rec != null }) return false
+        val rows = listHeight() / rowHeight().coerceAtLeast(1)
+        return l.size > rows
+    }
+
+    private fun listHeight(): Int = list.height.takeIf { it > 0 }
+        ?: (resources.displayMetrics.heightPixels - panelTitle.height.coerceAtLeast(0))
+
+    private fun rowHeight(): Int {
+        if (panelRowHeight <= 0) {
+            val v = layoutInflater.inflate(R.layout.item_channel, list, false)
+            UiScale.apply(v, UiScale.pct(prefs.uiListFont), UiScale.pct(prefs.uiListIcon))
+            val w = (list.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
+            v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            panelRowHeight = v.measuredHeight.takeIf { it > 0 } ?: (60 * resources.displayMetrics.density).toInt()
+        }
+        return panelRowHeight
+    }
+
+    /** Pozycja listy (w karuzeli wielokrotna) → indeks w [panelList]; -1 — brak. */
+    private fun panelIndex(pos: Int = list.selectedItemPosition): Int {
+        val n = panelList.size
+        if (pos < 0 || n == 0) return -1
+        return if (panelCarousel) pos % n else pos.takeIf { it < n } ?: -1
+    }
+
+    private fun carouselBase(): Int {
+        val n = panelList.size
+        return if (n == 0) 0 else (CAROUSEL_LAPS / 2) * n
+    }
+
+    /** Zaznacza kanał [index]; w karuzeli zawsze na środku okna (lista przesuwa się jak bęben). */
+    private fun selectPanel(index: Int) {
+        val n = panelList.size
+        if (n == 0) return
+        if (!panelCarousel) { list.setSelection(index.coerceIn(0, n - 1)); return }
+        val i = ((index % n) + n) % n
+        val rowH = rowHeight()
+        list.setSelectionFromTop(carouselBase() + i, ((listHeight() - rowH) / 2).coerceAtLeast(0))
+    }
+
+    /** Ruch zaznaczenia o [d] pozycji: karuzela zawija, zwykła lista — do końca (±1 zawija jak dotąd). */
+    private fun movePanel(d: Int) {
+        val n = panelList.size
+        if (n == 0) return
+        val cur = panelIndex()
+        when {
+            panelCarousel -> selectPanel((if (cur < 0) 0 else cur) + d)
+            d == 1 -> selectPanel(if (cur < 0 || cur >= n - 1) 0 else cur + 1)
+            d == -1 -> selectPanel(if (cur <= 0) n - 1 else cur - 1)
+            d > 0 -> selectPanel(minOf(n - 1, maxOf(0, cur) + d))
+            else -> selectPanel(maxOf(0, cur + d))
+        }
+    }
+
+    /** Po pierwszym rozłożeniu listy (wysokość znana) — zaznaczenie na środek. */
+    private fun centreAfterLayout() {
+        if (!panelCarousel) return
+        val generation = ++panelPositionGeneration
+        val channels = panelList
+        val wanted = panelIndex()
+        list.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            private var attempts = 0
+            override fun onGlobalLayout() {
+                val valid = panel.visibility == View.VISIBLE && panelList === channels && panelCarousel &&
+                    panelPositionGeneration == generation && panelIndex() == wanted
+                val sel = list.selectedView
+                val target = ((list.height - (sel?.height ?: 0)) / 2).coerceAtLeast(0)
+                val centred = sel != null && list.height > 0 && kotlin.math.abs(sel.top - target) <= 1
+                if (!valid || centred || attempts == 3) {
+                    if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                } else if (list.height > 0) {
+                    attempts++
+                    sel?.height?.takeIf { it > 0 }?.let { panelRowHeight = it }
+                    selectPanel(wanted)
+                }
+            }
+        })
     }
 
     private fun panelBouquetStep(d: Int) {
         if (bouquets.isEmpty() || panelHist) return
-        removeChannelListSpacer()
         val generation = ++panelLoadGeneration
         var b = ((panelBouquet + d) % bouquets.size + bouquets.size) % bouquets.size
         // wybór kanału do PiP — bukiety nagrań pomijane
@@ -2636,7 +2721,7 @@ class PlayerActivity : Activity() {
                             else getString(R.string.player_bouquet_failed, bq.name, error.message))
                         return@runOnUiThread
                     }
-                    val selectedPath = panelList.getOrNull(list.selectedItemPosition)?.rec?.path
+                    val selectedPath = panelList.getOrNull(panelIndex())?.rec?.path
                     panelList = ch.orEmpty()
                     if (bq.ref == REC_LOCAL_BOUQUET && localRoot != null) localPanelCache = localRoot to panelList
                     if (panelList.isEmpty() && !isRecRef(bq.ref)) showMessage(getString(R.string.player_bouquet_empty, bq.name))
@@ -2715,20 +2800,21 @@ class PlayerActivity : Activity() {
     }
 
     private inner class ChannelAdapter : BaseAdapter() {
-        override fun getCount() = panelList.size
-        override fun getItem(position: Int): Any = panelList[position]
+        override fun getCount() = if (panelCarousel && panelList.isNotEmpty()) panelList.size * CAROUSEL_LAPS else panelList.size
+        override fun getItem(position: Int): Any = panelList[panelIndex(position)]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val v = convertView ?: layoutInflater.inflate(R.layout.item_channel, parent, false)
             UiScale.apply(v, UiScale.pct(prefs.uiListFont), UiScale.pct(prefs.uiListIcon))
-            val c = panelList[position]
+            val index = panelIndex(position)
+            val c = panelList[index]
             c.rec?.let { return recRow(v, c, it, position) }
-            v.findViewById<TextView>(R.id.num).text = c.num.toString()
+            v.findViewById<TextView>(R.id.num).text = ChannelNumbering.label(c)
             val iv = v.findViewById<android.widget.ImageView>(R.id.icon)
             Picons.show(iv, this@PlayerActivity, c.ref, prefs.picons, prefs.missingPiconLogo)
             val name = v.findViewById<TextView>(R.id.name)
             val playing = if (panelHist || bouquets.getOrNull(panelBouquet)?.ref == HIST_BOUQUET) playList.getOrNull(playIndex)?.ref?.let { OpenWebif.key(it) == OpenWebif.key(c.ref) } == true
-                else panelBouquet == playBouquet && position == playIndex
+                else panelBouquet == playBouquet && index == playIndex
             val selected = position == list.selectedItemPosition && list.hasFocus()
             val label = if (playing) "▶  ${c.name}" else c.name
             // „B” — kanał buforowany w tle (● — w trakcie zapisu z tego bufora)
@@ -4011,9 +4097,8 @@ class PlayerActivity : Activity() {
             loadPanelEpg()
         } else showPanel()
         if (panel.visibility != View.VISIBLE) return
-        removeChannelListSpacer()
         panelPip = true
-        refreshPanel(if (recMode) playIndex.coerceAtLeast(0) else list.selectedItemPosition.coerceAtLeast(0))
+        refreshPanel(if (recMode) playIndex.coerceAtLeast(0) else panelIndex().coerceAtLeast(0))
     }
 
     private fun pipAdd(ch: Channel, bIdx: Int, l: List<Channel>) {
@@ -4492,7 +4577,7 @@ class PlayerActivity : Activity() {
         tsCtl = true
         tsChBar = false
         val ch = playList.getOrNull(playIndex)
-        bannerName.text = ch?.let { "${it.num}   ${it.name}" } ?: ""
+        bannerName.text = ch?.let { ChannelNumbering.title(it) } ?: ""
         Picons.show(bannerIcon, this, ch?.ref.orEmpty(), prefs.picons, prefs.missingPiconLogo)
         val buffered = tsBuf?.takeIf { it.total > 0 }
         val span = buffered?.let { timeshiftAvailableSpan(it.oldestWall, SystemClock.elapsedRealtime(), it.seekMarginMs()) } ?: 0L
@@ -4644,7 +4729,7 @@ class PlayerActivity : Activity() {
     private fun tsShowBanner(sticky: Boolean = false) {
         tsCtl = true
         val ch = playList.getOrNull(playIndex)
-        bannerName.text = ch?.let { "${it.num}   ${it.name}" } ?: ""
+        bannerName.text = ch?.let { ChannelNumbering.title(it) } ?: ""
         Picons.show(bannerIcon, this, ch?.ref.orEmpty(), prefs.picons, prefs.missingPiconLogo)
         tsChBar = false
         tsUpdateBanner()
@@ -5199,7 +5284,7 @@ class PlayerActivity : Activity() {
         }
         if (!::panel.isInitialized || panel.visibility != View.VISIBLE) return
         if (panelHist || bouquets.getOrNull(panelBouquet)?.ref == HIST_BOUQUET) {
-            val selectedRef = panelList.getOrNull(list.selectedItemPosition)?.ref
+            val selectedRef = panelList.getOrNull(panelIndex())?.ref
             panelList.forEach { c ->
                 if (c.nowBegin > 0 && c.nowEnd > c.nowBegin) {
                     historyEpgCache[OpenWebif.key(c.ref)] = EpgEvent(0, c.nowBegin, c.nowEnd - c.nowBegin, c.now, "", "", c.ref, c.name)
@@ -5410,13 +5495,14 @@ class PlayerActivity : Activity() {
     private val recPos by lazy { getSharedPreferences("recpos", MODE_PRIVATE) }
     private val dateFmt by lazy { SimpleDateFormat("EEE dd.MM  HH:mm", Locale.forLanguageTag(AppLanguage.selected(this))) }
 
-    /** Bukiet „Nagrania” zawsze na końcu listy bukietów. */
-    private fun withRec(bq: List<Bouquet>) = bq.filter { !isVirtual(it.ref) } +
+    /** Bukiety dekodera i wirtualne (nagrania, historia) w kolejności z konfiguracji. */
+    private fun withRec(bq: List<Bouquet>) = ChannelNumbering.ordered(bq.filter { !isVirtual(it.ref) } +
         (if (REC_REF in prefs.hiddenBouquets) emptyList() else listOf(Bouquet(getString(R.string.player_recordings), REC_REF))) +
         (if (REC_LOCAL_BOUQUET in prefs.hiddenBouquets || prefs.tsMin <= 0) emptyList()
             else listOf(Bouquet(getString(R.string.player_local_recordings), REC_LOCAL_BOUQUET))) +
-        // historia na końcu — ◀ z pierwszego bukietu przechodzi od razu na nią
-        (if (HIST_BOUQUET in prefs.hiddenBouquets) emptyList() else listOf(Bouquet(getString(R.string.player_history), HIST_BOUQUET)))
+        // domyślnie historia na końcu — ◀ z pierwszego bukietu przechodzi od razu na nią
+        (if (HIST_BOUQUET in prefs.hiddenBouquets) emptyList() else listOf(Bouquet(getString(R.string.player_history), HIST_BOUQUET))),
+        prefs.bouquetOrder) { it.ref }
 
     private fun historyChannels(): List<Channel> {
         val now = System.currentTimeMillis() / 1000
@@ -5424,8 +5510,9 @@ class PlayerActivity : Activity() {
         val pip = background.filter { it.pip >= 0 }.mapNotNull { it.ch?.ref }.map(OpenWebif::key).toSet()
         val buffers = background.mapNotNull { it.ch?.ref }.map(OpenWebif::key).toMutableSet()
         if (bufLive && tsBuf != null && !recMode) playList.getOrNull(playIndex)?.ref?.let { buffers += OpenWebif.key(it) }
-        return HistoryOrder.sort(prefs.history, buffers, pip).mapIndexed { i, (ref, name) ->
-            Channel(i + 1, name, ref).also { c ->
+        return HistoryOrder.sort(prefs.history, buffers, pip).map { (ref, name) ->
+            // historia bez numerów — numer kanału należy do bukietu
+            Channel(0, name, ref).also { c ->
                 val key = OpenWebif.key(ref)
                 val event = historyEpgCache[key]?.takeIf { it.begin <= now && now < it.end }
                     ?: epg.cachedNow(ref)?.also { historyEpgCache[key] = it }
@@ -6191,7 +6278,7 @@ class PlayerActivity : Activity() {
             return
         }
         epg.nowNext(ch) { cur, _ ->
-            if (panelList.getOrNull(list.selectedItemPosition) !== ch) return@nowNext
+            if (panelList.getOrNull(panelIndex()) !== ch) return@nowNext
             infoTitle.text = cur?.let { "${t(it.begin)}–${t(it.end)}  ${it.title}" } ?: ""
             infoTitle.visibility = if (cur != null) View.VISIBLE else View.GONE
             infoDesc.text = when {
@@ -6205,7 +6292,7 @@ class PlayerActivity : Activity() {
 
     private fun showBanner(ch: Channel) {
         tsChBar = true
-        bannerName.text = "${ch.num}   ${ch.name}"
+        bannerName.text = ChannelNumbering.title(ch)
         refreshBannerTop()
         Picons.show(bannerIcon, this, ch.ref, prefs.picons, prefs.missingPiconLogo)
         bannerNow.text = ch.now
@@ -6319,7 +6406,7 @@ class PlayerActivity : Activity() {
         val wd = watchdog
         val ch = playList.getOrNull(playIndex)
         return buildString {
-            appendLine("${ch?.num ?: ""}  ${ch?.name ?: ""}")
+            appendLine("${ch?.let { ChannelNumbering.label(it) } ?: ""}  ${ch?.name ?: ""}")
             appendLine(getString(R.string.diag_video, v?.let {
                     "${it.width}x${it.height} ${it.sampleMimeType ?: "?"}" +
                         (if (it.frameRate > 0) " %.2f fps".format(it.frameRate) else "")
@@ -6361,7 +6448,7 @@ class PlayerActivity : Activity() {
     private val commitNumberRunnable = Runnable { commitNumber() }
 
     private fun digit(d: Int) {
-        if (numberBuffer.length >= 4) numberBuffer = ""
+        if (numberBuffer.length >= ChannelNumbering.MAX_DIGITS) numberBuffer = ""
         numberBuffer += d.toString()
         numEntry.text = numberBuffer
         numEntry.visibility = View.VISIBLE
@@ -6375,8 +6462,46 @@ class PlayerActivity : Activity() {
         numberBuffer = ""
         numEntry.visibility = View.GONE
         if (n == null) return
-        val i = playList.indexOfFirst { it.num == n }
-        if (i >= 0) { panelOnRec = false; play(i) } else showMessage(getString(R.string.player_missing_number, n))
+        val step = ChannelNumbering.step(prefs)
+        if (step == 0) {
+            // numery z dekodera — jak dotąd: tylko bieżący bukiet
+            val i = playList.indexOfFirst { it.num == n }
+            if (i >= 0) { if (panel.visibility == View.VISIBLE) hidePanel(); panelOnRec = false; play(i) }
+            else showMessage(getString(R.string.player_missing_number, n))
+            return
+        }
+        jumpToNumber(n, step)
+    }
+
+    /** Numer kanału → jego bukiet (według kolejności z konfiguracji) i pozycja; skok bez szukania na liście. */
+    private fun jumpToNumber(n: Int, step: Int) {
+        val missing = { showMessage(getString(R.string.player_missing_number, n)) }
+        val (bouquetNo, _) = ChannelNumbering.lookup(n, step) ?: return missing()
+        val ref = ChannelNumbering.bouquetRef(prefs, bouquetNo) ?: return missing()
+        val bIdx = bouquets.indexOfFirst { it.ref == ref }
+        if (bIdx < 0) return missing()
+        fun go(b: Int, list: List<Channel>, i: Int) {
+            if (panel.visibility == View.VISIBLE) hidePanel()
+            panelOnRec = false
+            playIn(b, list, i)
+        }
+        if (bIdx == playBouquet) {
+            val i = playList.indexOfFirst { it.num == n }
+            if (i >= 0) { go(bIdx, playList, i); return }
+        }
+        val bq = bouquets[bIdx]
+        io.execute {
+            val ch = try { api.channels(bq) } catch (e: Exception) {
+                AppLog.i("numer: nie udało się pobrać kanałów ${bq.name}: $e")
+                null
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                val b = bouquets.indexOfFirst { it.ref == ref }
+                val i = ch?.indexOfFirst { it.num == n } ?: -1
+                if (b < 0 || ch == null || i < 0) missing() else go(b, ch, i)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- pilot
@@ -6422,20 +6547,23 @@ class PlayerActivity : Activity() {
             }
         }
         if (panel.visibility == View.VISIBLE) {
+            // numer kanału wpisywany także przy otwartej liście
+            if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) { digit(keyCode - KeyEvent.KEYCODE_0); return true }
+            if (keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9) { digit(keyCode - KeyEvent.KEYCODE_NUMPAD_0); return true }
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { panelBouquetStep(-1); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { panelBouquetStep(1); return true }
                 KeyEvent.KEYCODE_BACK -> { backExit.reset(); hidePanel(); return true }
                 KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU -> {
-                    panelList.getOrNull(list.selectedItemPosition)?.let { showChannelEpg(it) }
+                    panelList.getOrNull(panelIndex())?.let { showChannelEpg(it) }
                     return true
                 }
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
-                    if (panelList.isNotEmpty()) list.setSelection(maxOf(0, list.selectedItemPosition - 10))
+                    movePanel(-10)
                     return true
                 }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
-                    if (panelList.isNotEmpty()) list.setSelection(minOf(panelList.size - 1, list.selectedItemPosition + 10))
+                    movePanel(10)
                     return true
                 }
             }
@@ -6695,7 +6823,7 @@ class PlayerActivity : Activity() {
             settingsOpen = true
             settingsSig = streamSig()
             settingsTsMin = prefs.tsMin
-            settingsBq = prefs.hiddenBouquets.toString()
+            settingsBq = bouquetSettingsKey()
             startActivity(Intent(this, SettingsActivity::class.java).apply {
                 if (focusTimeshift) putExtra(SettingsActivity.EXTRA_FOCUS_TIMESHIFT, true)
             })
@@ -6707,6 +6835,10 @@ class PlayerActivity : Activity() {
     private var settingsSig = ""
     private var settingsTsMin = 0
     private var settingsBq = ""
+
+    /** Ustawienia wpływające na listę bukietów i numery kanałów. */
+    private fun bouquetSettingsKey() =
+        "${prefs.hiddenBouquets.sorted()}|${prefs.bouquetOrder}|${prefs.channelNumbering}"
     private var settingsReturnChannel: Pair<String, String>? = null
 
     /** Ustawienia, których zmiana wymaga ponownego uruchomienia strumienia. */
@@ -6775,7 +6907,8 @@ class PlayerActivity : Activity() {
         epg.eitOnly = prefs.eitOnlyActive
         epg.clearMemory()
         list.adapter = adapter      // wiersze od nowa (np. nowa wielkość czcionki)
-        if (prefs.hiddenBouquets.toString() != settingsBq) {
+        panelRowHeight = 0
+        if (bouquetSettingsKey() != settingsBq) {
             AppLog.i("ustawienia: zmiana bukietów — lista kanałów od nowa, strumień bez przerwy")
             reloadBouquetsKeepStream()
         }
@@ -7349,3 +7482,6 @@ class PlayerActivity : Activity() {
 /** Jeden wątek; po shutdown kolejne zadania są cicho odrzucane (bez RejectedExecutionException). */
 private fun quietSingleThread() = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
     java.util.concurrent.LinkedBlockingQueue(), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
+
+/** Ile razy lista kanałów powtarza się w karuzeli (w obie strony od środka). */
+private const val CAROUSEL_LAPS = 1000

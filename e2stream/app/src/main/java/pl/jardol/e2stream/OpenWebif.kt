@@ -47,7 +47,12 @@ class Recording(
     val begin: Long, val lengthSec: Long, val size: Long, val isDir: Boolean,
 )
 
-class Channel(val num: Int, val name: String, val ref: String) {
+class Channel(num: Int, val name: String, val ref: String) {
+    /** Numer kanału (z dekodera albo z numeracji bukietów — [ChannelNumbering]); 0 — bez numeru. */
+    @Volatile
+    var num: Int = num
+    /** Numer nadany przez dekoder. */
+    val decoderNum: Int = num
     /** Pozycja z bukietu „Nagrania” (nie kanał). */
     var rec: Recording? = null
     @Volatile
@@ -137,7 +142,17 @@ class OpenWebif(private val p: Prefs) {
     /** Bukiety TV. */
     private fun plugin(): PluginApi? = if (p.pluginOk) PluginApi(p) else null
 
+    /** Bukiety dekodera w kolejności z konfiguracji. */
     fun bouquets(): List<Bouquet> {
+        val all = decoderBouquets()
+        if (all.isNotEmpty()) {
+            val refs = all.map { it.ref }
+            if (refs != p.knownBouquets) p.knownBouquets = refs
+        }
+        return ChannelNumbering.ordered(all, p.bouquetOrder) { it.ref }
+    }
+
+    private fun decoderBouquets(): List<Bouquet> {
         plugin()?.let { pa -> try { return pa.bouquets() } catch (e: Exception) { AppLog.i("EPG Scan: bukiety przez OpenWebif ($e)") } }
         val arr = get("/api/getservices").optJSONArray("services") ?: return emptyList()
         val out = ArrayList<Bouquet>()
@@ -150,8 +165,10 @@ class OpenWebif(private val p: Prefs) {
         return out
     }
 
-    /** Kanały bukietu (bez markerów i podkatalogów). */
-    fun channels(b: Bouquet): List<Channel> {
+    /** Kanały bukietu (bez markerów i podkatalogów), ponumerowane według [ChannelNumbering]. */
+    fun channels(b: Bouquet): List<Channel> = ChannelNumbering.apply(p, b.ref, decoderChannels(b))
+
+    private fun decoderChannels(b: Bouquet): List<Channel> {
         plugin()?.let { pa -> try { return pa.channels(b) } catch (e: Exception) { AppLog.i("EPG Scan: kanały przez OpenWebif ($e)") } }
         val arr = get("/api/getservices?sRef=" + enc(b.ref)).optJSONArray("services")
             ?: return emptyList()
