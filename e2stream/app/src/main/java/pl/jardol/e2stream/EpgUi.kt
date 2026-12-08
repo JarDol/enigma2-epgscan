@@ -250,8 +250,9 @@ class EpgUi(
             eitAlternative(ref, ev)?.let { alternative ->
                 btns += TvDialog.Btn(a.getString(R.string.epg_eit), false) {
                     val parent = TvDialog.top()
+                    val returnFocus = parent?.currentFocus
                     parent?.hide()
-                    showEitEvent(alternative, ref, name, parent)
+                    showEitEvent(alternative, ref, name, parent, returnFocus)
                 }
             }
             if (ev.end > now()) btns += TvDialog.Btn(a.getString(R.string.epg_record_receiver)) {
@@ -312,8 +313,16 @@ class EpgUi(
         }
     }
 
-    private fun showEitEvent(ev: EpgEvent, ref: String, name: String, parent: Dialog?) {
-        val restoreParent = { parent?.show(); Unit }
+    private fun showEitEvent(ev: EpgEvent, ref: String, name: String, parent: Dialog?, returnFocus: View? = null) {
+        val restoreParent = {
+            parent?.show()
+            val target = parent?.window?.decorView?.let { root ->
+                (0 until 16).mapNotNull { root.findViewWithTag<TextView>("chip_$it") }
+                    .firstOrNull { it.text.toString() == a.getString(R.string.epg_eit) }
+            } ?: returnFocus
+            target?.let { v -> v.requestFocus(); v.post { v.requestFocus() } }
+            Unit
+        }
         val close = TvDialog.Btn(a.getString(R.string.epg_close), onClick = restoreParent)
         TvDialog.panel(a, a.getString(R.string.epg_eit), a.getString(R.string.epg_eit_hint),
             listOf(close), screenMarginDp = 24, maxH = 0.85f, focusChip = true,

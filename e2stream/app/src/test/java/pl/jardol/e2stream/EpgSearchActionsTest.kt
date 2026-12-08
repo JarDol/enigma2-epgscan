@@ -375,11 +375,16 @@ class EpgSearchActionsTest {
         preview.cancel()
         assertTrue(original.isShowing)
         assertSame(original, TvDialog.top())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(root.findViewWithTag<Button>("chip_1").isFocused)
 
+        root.findViewWithTag<Button>("chip_0").requestFocus()
         clickButton(activity.getString(R.string.epg_eit))
         clickButton(activity.getString(R.string.epg_close))
         assertTrue(original.isShowing)
         assertSame(original, TvDialog.top())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(root.findViewWithTag<Button>("chip_1").isFocused)
     }
 
     @Test fun eventArrowKeysScrollDescriptionAndKeepOptionFocus() {
