@@ -2554,10 +2554,13 @@ class PlayerActivity : Activity() {
             val backgroundStopped = bgOf(channel)?.let { bgDrop(it, "kanał zablokowany") } ?: true
             val mainBufferProtected = isMain && bufLive && localRec != null
             if (isMain && !recMode) {
+                val fromBouquet = playBouquet
+                val fromList = playList
                 if (tsMode) tsLeave()
                 stopPlayback()
                 playIndex = -1
                 if (bufLive && localRec == null) bufStop("kanał zablokowany")
+                switchAfterBlock(channel.ref, fromBouquet, fromList)
             }
             adapter.notifyDataSetChanged()
             showMessage(if (backgroundStopped && !mainBufferProtected) getString(R.string.player_channel_blocked_added, channel.name)
@@ -2570,6 +2573,49 @@ class PlayerActivity : Activity() {
             OpenWebif.key(it.ref) == OpenWebif.key(channel.ref)
         } == true
         return BlockedChannels.canBlock(isCurrent, encrypted, playbackProblemSince, SystemClock.elapsedRealtime())
+    }
+
+    /** Po zablokowaniu oglądanego kanału: przełączenie na poprzedni albo ostatni niezablokowany kanał z historii. */
+    private fun switchAfterBlock(blockedRef: String, fromBouquet: Int, fromList: List<Channel>) {
+        val previousRef = prevRef
+        val previousBouquet = prevBouquet
+        val candidates = BlockedChannels.fallbackRefs(previousRef, prefs.history.map { it.first }, blockedRef) {
+            prefs.isChannelBlocked(it)
+        }
+        if (candidates.isEmpty()) return
+        val histBouquet = bouquets.indexOfFirst { it.ref == HIST_BOUQUET }
+        val snapshot = bouquets.toList()
+        val gen = zapGen
+        io.execute {
+            val lists = HashMap<Int, List<Channel>>()
+            fun channelsAt(b: Int): List<Channel> = lists.getOrPut(b) {
+                when {
+                    b == fromBouquet -> fromList
+                    b < 0 || b >= snapshot.size -> emptyList()
+                    else -> try { channelsOf(snapshot[b]) } catch (e: Exception) { emptyList() }
+                }
+            }
+            for (ref in candidates) {
+                val key = OpenWebif.key(ref)
+                val order = buildList {
+                    if (ref == previousRef && previousBouquet >= 0 && !isRecRef(snapshot.getOrNull(previousBouquet)?.ref)) add(previousBouquet)
+                    add(fromBouquet)
+                    if (histBouquet >= 0) add(histBouquet)
+                }.distinct()
+                for (b in order) {
+                    val list = channelsAt(b)
+                    val i = list.indexOfFirst { OpenWebif.key(it.ref) == key }
+                    if (i < 0) continue
+                    runOnUiThread {
+                        if (gen != zapGen || playIndex != -1 || recMode || prefs.isChannelBlocked(list[i].ref)) return@runOnUiThread
+                        prevBouquet = fromBouquet
+                        prevRef = blockedRef
+                        playIn(b, list, i)
+                    }
+                    return@execute
+                }
+            }
+        }
     }
 
     private fun showBlockedChannels(selected: Int = 0) {

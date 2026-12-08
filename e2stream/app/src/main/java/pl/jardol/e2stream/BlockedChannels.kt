@@ -27,6 +27,20 @@ internal object BlockedChannels {
         return channels.filterNot { OpenWebif.key(it.ref) == key }
     }
 
+    /** Kanały do automatycznego przełączenia po blokadzie: najpierw poprzedni, potem historia; bez zablokowanych i powtórzeń. */
+    fun fallbackRefs(
+        previousRef: String?,
+        historyRefs: List<String>,
+        blockedRef: String,
+        isBlocked: (String) -> Boolean,
+    ): List<String> {
+        val seen = mutableSetOf(OpenWebif.key(blockedRef))
+        return (listOfNotNull(previousRef) + historyRefs).filter { ref ->
+            val key = OpenWebif.key(ref)
+            key.isNotBlank() && !isBlocked(ref) && seen.add(key)
+        }
+    }
+
     fun canBlock(
         isCurrentChannel: Boolean,
         encrypted: Boolean,
