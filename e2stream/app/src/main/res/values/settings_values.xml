@@ -44,6 +44,7 @@
     <string name="settings_numbering_1000">Bukiet × 1000 (1001, 1002…)</string>
     <string name="settings_numbering_decoder">Z dekodera</string>
     <string name="settings_move_down">Przesuń niżej</string>
+    <string name="settings_keep_one_tv_bouquet">Co najmniej jeden bukiet z kanałami musi pozostać widoczny.</string>
     <string name="settings_refresh_unchanged">bez zmian</string>
     <string name="settings_refresh_50">zawsze 50 Hz</string>
     <string name="settings_refresh_auto">automatycznie wg treści</string>

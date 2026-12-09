@@ -618,13 +618,24 @@ class Prefs(ctx: Context) {
 
     /** Ukryte bukiety (referencje). */
     var hiddenBouquets: Set<String>
-        get() = HashSet(sp.getStringSet("hiddenBouquets", emptySet()) ?: emptySet())
-        set(v) = sp.edit().putStringSet("hiddenBouquets", HashSet(v)).apply()
+        get() = HashSet(sp.getStringSet("hiddenBouquets", emptySet()) ?: emptySet()).apply { remove(HIST_BOUQUET) }
+        set(v) = sp.edit().putStringSet("hiddenBouquets", HashSet(v.filter { it != HIST_BOUQUET })).apply()
 
     /** Kolejność bukietów (referencje, także wirtualne). */
     var bouquetOrder: List<String>
         get() = s("bouquetOrder").split('\n').filter { it.isNotBlank() }
         set(v) = putS("bouquetOrder", v.joinToString("\n"))
+
+    /** Widoczność i kolejność sekcji w oknie Historii; Historia jest zawsze widoczna. */
+    var historySectionsHidden: Set<String>
+        get() = HashSet(sp.getStringSet("historySectionsHidden", emptySet()) ?: emptySet())
+        set(v) = sp.edit().putStringSet("historySectionsHidden", HashSet(v.filter {
+            it in HistorySections.DEFAULT_ORDER && it != HIST_BOUQUET
+        })).apply()
+
+    var historySectionsOrder: List<String>
+        get() = HistorySections.ordered(s("historySectionsOrder").split('\n').filter { it.isNotBlank() })
+        set(v) = putS("historySectionsOrder", HistorySections.ordered(v).joinToString("\n"))
 
     /** Numeracja kanałów: auto / 100 / 1000 / decoder. */
     var channelNumbering: String

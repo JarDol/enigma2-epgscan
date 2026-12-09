@@ -45,6 +45,7 @@
     <string name="settings_numbering_1000">Bouquet × 1000 (1001, 1002…)</string>
     <string name="settings_numbering_decoder">From receiver</string>
     <string name="settings_move_down">Move down</string>
+    <string name="settings_keep_one_tv_bouquet">At least one bouquet containing channels must remain visible.</string>
     <string name="settings_refresh_unchanged">unchanged</string>
     <string name="settings_refresh_50">always 50 Hz</string>
     <string name="settings_refresh_auto">automatic based on content</string>

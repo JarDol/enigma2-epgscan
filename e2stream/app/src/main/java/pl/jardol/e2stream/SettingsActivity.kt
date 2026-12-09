@@ -255,6 +255,7 @@ class SettingsActivity : Activity() {
             }
         },
         Item.Action(getString(R.string.setting_visible_bouquets), { if (p.hiddenBouquets.isEmpty()) getString(R.string.settings_all) else getString(R.string.settings_hidden_count, p.hiddenBouquets.size) }) { chooseBouquets() },
+        Item.Action(getString(R.string.setting_history_sections)) { chooseHistorySections() },
         Item.Action(getString(R.string.setting_channel_numbering), { numberingLabel(p.channelNumbering) }) {
             val modes = ChannelNumbering.MODES
             TvDialog.single(this, getString(R.string.setting_channel_numbering), modes.map { numberingLabel(it) },
@@ -1702,8 +1703,7 @@ class SettingsActivity : Activity() {
         Thread {
             val list = try {
                 OpenWebif(p).bouquets() + Bouquet(getString(R.string.receiver_recordings), REC_BOUQUET) +
-                    Bouquet(getString(R.string.player_local_recordings), REC_LOCAL_BOUQUET) +
-                    Bouquet(getString(R.string.player_history), HIST_BOUQUET)
+                    Bouquet(getString(R.string.player_local_recordings), REC_LOCAL_BOUQUET)
             } catch (e: Exception) { null }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
@@ -1738,11 +1738,61 @@ class SettingsActivity : Activity() {
                     R.string.settings_move_up -> entries.add(index - 1, entries.removeAt(index))
                     R.string.settings_move_down -> entries.add(index + 1, entries.removeAt(index))
                 }
+                if (options[choice] == R.string.settings_hide_item &&
+                    !HistorySections.canHideLastTvBouquet(entries, h, entry.ref)) {
+                    toast(getString(R.string.settings_keep_one_tv_bouquet))
+                    showBouquetSettings(entries, index)
+                    return@list
+                }
                 p.hiddenBouquets = h
                 p.bouquetOrder = entries.map { it.ref }
                 markChanged("bukiety: ${entry.name} ${getString(options[choice]).lowercase()}")
                 items = buildItems(); refresh()
                 showBouquetSettings(entries, entries.indexOfFirst { it.ref == entry.ref })
+            }
+        }
+    }
+
+    private fun chooseHistorySections() {
+        showHistorySections(HistorySections.ordered(p.historySectionsOrder).toMutableList())
+    }
+
+    private fun showHistorySections(entries: MutableList<String>, selected: Int = 0) {
+        val hidden = p.historySectionsHidden
+        val names = mapOf(
+            HIST_BOUQUET to getString(R.string.player_history),
+            REC_BOUQUET to getString(R.string.player_recordings),
+            REC_LOCAL_BOUQUET to getString(R.string.player_local_recordings),
+        )
+        val rows = entries.mapIndexed { index, ref ->
+            TvDialog.Item(names[ref].orEmpty(), "${index + 1}.  ${getString(if (ref == HIST_BOUQUET || ref !in hidden) R.string.settings_visible else R.string.settings_hidden)}")
+        }
+        TvDialog.list(this, getString(R.string.receiver_history_sections), rows, selected.coerceIn(rows.indices),
+            hint = getString(R.string.settings_options_hint), widthFrac = 0.6f) { index ->
+            val ref = entries[index]
+            val options = buildList {
+                if (ref != HIST_BOUQUET) add(if (ref in hidden) R.string.settings_show_item else R.string.settings_hide_item)
+                if (index > 0) add(R.string.settings_move_up)
+                if (index < entries.lastIndex) add(R.string.settings_move_down)
+            }
+            if (options.isEmpty()) {
+                showHistorySections(entries, index)
+                return@list
+            }
+            TvDialog.list(this, names[ref].orEmpty(), options.map { TvDialog.Item(getString(it)) },
+                hint = getString(R.string.epg_hint_actions), widthFrac = 0.5f) { choice ->
+                val hiddenSections = p.historySectionsHidden.toMutableSet()
+                when (options[choice]) {
+                    R.string.settings_hide_item -> hiddenSections.add(ref)
+                    R.string.settings_show_item -> hiddenSections.remove(ref)
+                    R.string.settings_move_up -> entries.add(index - 1, entries.removeAt(index))
+                    R.string.settings_move_down -> entries.add(index + 1, entries.removeAt(index))
+                }
+                p.historySectionsHidden = hiddenSections
+                p.historySectionsOrder = entries
+                markChanged("historia: ${names[ref]} ${getString(options[choice]).lowercase()}")
+                items = buildItems(); refresh()
+                showHistorySections(entries, entries.indexOf(ref))
             }
         }
     }

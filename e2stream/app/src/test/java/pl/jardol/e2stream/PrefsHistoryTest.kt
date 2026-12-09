@@ -34,6 +34,20 @@ class PrefsHistoryTest {
         assertEquals("kino", prefs.historyBouquet("1:0:1:AB"))
     }
 
+    @Test fun historySectionsPersistOrderAndNeverHideHistory() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit().clear().commit()
+        val prefs = Prefs(context)
+        assertEquals(HistorySections.DEFAULT_ORDER, prefs.historySectionsOrder)
+        prefs.hiddenBouquets = setOf(HIST_BOUQUET, "tv")
+        assertEquals(setOf("tv"), Prefs(context).hiddenBouquets)
+        prefs.historySectionsOrder = listOf(REC_LOCAL_BOUQUET, HIST_BOUQUET, REC_BOUQUET)
+        prefs.historySectionsHidden = setOf(HIST_BOUQUET, REC_BOUQUET)
+
+        assertEquals(listOf(REC_LOCAL_BOUQUET, HIST_BOUQUET, REC_BOUQUET), Prefs(context).historySectionsOrder)
+        assertEquals(setOf(REC_BOUQUET), Prefs(context).historySectionsHidden)
+    }
+
     @Test fun blockedChannelsPersistTheirSourceBouquetAndMatchNormalizedRefs() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit().clear().commit()

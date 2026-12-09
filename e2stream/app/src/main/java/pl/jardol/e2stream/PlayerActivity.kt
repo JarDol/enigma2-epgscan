@@ -1781,33 +1781,57 @@ class PlayerActivity : Activity() {
                 val returnChannel = settingsReturnChannel
                 val wantB = returnChannel?.first ?: if (prefs.resumeLast) prefs.lastBouquet else prefs.startBouquet
                 val wantC = returnChannel?.second ?: if (prefs.resumeLast) prefs.lastChannel else prefs.startChannel
-                val hist = wantB == HIST_BOUQUET && HIST_BOUQUET !in hidden && prefs.history.isNotEmpty()
-                val bi = bq.indexOfFirst { it.ref == wantB }.let { if (it < 0) 0 else it }
-                val ch = if (bq.isEmpty()) emptyList() else if (hist) historyChannels() else api.channels(bq[bi])
+                var startBouquetIndex = bq.indexOfFirst { it.ref == wantB }.let { if (it < 0) 0 else it }
+                var startChannels = if (bq.isEmpty()) emptyList() else api.channels(bq[startBouquetIndex])
+                var startInTemporaryHistory = false
+                if (wantB == HIST_BOUQUET && wantC.isNotBlank() && bq.isNotEmpty()) {
+                    val wantedKey = OpenWebif.key(wantC)
+                    val preferredBouquet = prefs.historyBouquet(wantC)
+                    var found = false
+                    for (candidate in bq.indices.sortedBy { if (bq[it].ref == preferredBouquet) 0 else 1 }) {
+                        val channels = if (candidate == startBouquetIndex) startChannels else try {
+                            api.channels(bq[candidate])
+                        } catch (e: Exception) {
+                            AppLog.i("start: nie udało się sprawdzić bukietu ${bq[candidate].name}: $e")
+                            continue
+                        }
+                        if (channels.any { OpenWebif.key(it.ref) == wantedKey }) {
+                            startBouquetIndex = candidate
+                            startChannels = channels
+                            found = true
+                            break
+                        }
+                    }
+                    if (!found && prefs.history.any { OpenWebif.key(it.first) == wantedKey }) {
+                        startInTemporaryHistory = true
+                        startChannels = historyChannels()
+                    }
+                }
                 runOnUiThread {
-                    bouquets = withRec(bq)
-                    val bi = if (hist) bouquets.indexOfFirst { it.ref == HIST_BOUQUET }.coerceAtLeast(0) else bi
+                    bouquets = withRec(bq, forceHistory = startInTemporaryHistory)
                     if (bq.isEmpty()) {
                         showMessage(getString(R.string.message_no_bouquets_on_receiver))
                         return@runOnUiThread
                     }
                     message.visibility = View.GONE
-                    val wantedIndex = ch.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(wantC) }
-                    val ci = (if (wantedIndex >= 0 && !prefs.isChannelBlocked(ch[wantedIndex].ref)) wantedIndex
-                        else ch.indexOfFirst { !prefs.isChannelBlocked(it.ref) })
+                    val playBouquetIndex = if (startInTemporaryHistory) bouquets.indexOfFirst { it.ref == HIST_BOUQUET }
+                        else startBouquetIndex
+                    val wantedIndex = startChannels.indexOfFirst { OpenWebif.key(it.ref) == OpenWebif.key(wantC) }
+                    val ci = (if (wantedIndex >= 0 && !prefs.isChannelBlocked(startChannels[wantedIndex].ref)) wantedIndex
+                        else startChannels.indexOfFirst { !prefs.isChannelBlocked(it.ref) })
                     // kanał z harmonogramu wybrany w trakcie tego startu ma pierwszeństwo przed startowym
                     val forced = scheduledAppliedRef?.takeIf { android.os.SystemClock.elapsedRealtime() - scheduledAppliedAt < 30_000 }
                     val forcedWake = forced != null && scheduledAppliedWake
                     scheduledAppliedRef = null
                     scheduledAppliedWake = false
-                    if (ci < 0 && ch.isNotEmpty()) showMessage(getString(R.string.player_no_unblocked_channels))
+                    if (ci < 0 && startChannels.isNotEmpty()) showMessage(getString(R.string.player_no_unblocked_channels))
                     if (ci >= 0 && (scheduledChannelRef == null || shouldShowScheduledMonitor()) &&
                         !forcedWake && (forced == null || playList.isEmpty())
                     ) {
                         playIndex = -1
-                        playIn(bi, ch, ci)
+                        playIn(playBouquetIndex, startChannels, ci)
                         if (returnChannel != null) {
-                            AppLog.i("ustawienia: powrót do oglądanego kanału ${ch[ci].name}")
+                            AppLog.i("ustawienia: powrót do oglądanego kanału ${startChannels[ci].name}")
                         }
                     }
                     if (returnChannel != null) settingsReturnChannel = null
@@ -2168,29 +2192,79 @@ class PlayerActivity : Activity() {
 
     /** Lista „Historia” jako osobne okno (klawisz w dół): ostatnio oglądane kanały ze wszystkich bukietów. */
     private var panelHist = false
+    private var historyPanelMode = false
+    private var historyPanelRef = HIST_BOUQUET
     private val historyEpgCache = java.util.concurrent.ConcurrentHashMap<String, EpgEvent>()
     /** Lista kanałów w trybie wyboru kanału do okna PiP. */
     private var panelPip = false
 
     private fun showHistory() {
-        if (bouquets.isEmpty() || recMode) { showPanel(); return }
-        val h = historyChannels()
-        if (h.isEmpty()) { showPanel(); return }
-        panelHist = true
+        if (bouquets.isEmpty()) { showPanel(); return }
+        val sections = HistorySections.visible(prefs.historySectionsOrder, prefs.historySectionsHidden)
+        val preferred = if (recMode) recBqRef else HIST_BOUQUET
+        showHistorySection(preferred.takeIf { it in sections } ?: HIST_BOUQUET)
+    }
+
+    private fun historySectionName(ref: String) = when (ref) {
+        REC_REF -> getString(R.string.player_recordings)
+        REC_LOCAL_BOUQUET -> getString(R.string.player_local_recordings)
+        else -> getString(R.string.player_history)
+    }
+
+    private fun showHistorySection(ref: String) {
+        val sections = HistorySections.visible(prefs.historySectionsOrder, prefs.historySectionsHidden)
+        val selected = ref.takeIf { it in sections } ?: HIST_BOUQUET
+        val generation = ++panelLoadGeneration
+        historyPanelMode = true
+        historyPanelRef = selected
+        panelHist = selected == HIST_BOUQUET
+        panelPip = false
         panelBouquet = -1
-        panelList = h
-        val cur = playList.getOrNull(playIndex)?.ref?.let { OpenWebif.key(it) }
-        refreshPanel(h.indexOfFirst { OpenWebif.key(it.ref) == cur }.coerceAtLeast(0))
         panel.visibility = View.VISIBLE
         resetPanelTimer()
         banner.visibility = View.GONE
         list.requestFocus()
-        loadPanelEpg()
+        if (panelHist) {
+            panelList = historyChannels()
+            val cur = playList.getOrNull(playIndex)?.ref?.let { OpenWebif.key(it) }
+            refreshPanel(panelList.indexOfFirst { OpenWebif.key(it.ref) == cur }.coerceAtLeast(0))
+            loadPanelEpg()
+        } else {
+            val path = panelList.getOrNull(panelIndex())?.rec?.path
+            panelList = emptyList()
+            refreshPanel(0)
+            val section = Bouquet(historySectionName(selected), selected)
+            val localRoot = if (selected == REC_LOCAL_BOUQUET) localBase()?.absolutePath else null
+            io.execute {
+                val result = try { channelsOf(section) to null } catch (e: Exception) { null to e }
+                runOnUiThread {
+                    if (historyPanelMode && historyPanelRef == selected && panelLoadGeneration == generation &&
+                        (selected != REC_LOCAL_BOUQUET || localBase()?.absolutePath == localRoot)) {
+                        val error = result.second
+                        if (error != null) {
+                            AppLog.i("historia: nie udało się pobrać ${section.name}: $error")
+                            showMessage(getString(R.string.player_recording_error, error.message ?: error.toString()))
+                            return@runOnUiThread
+                        }
+                        panelList = result.first.orEmpty()
+                        val sel = panelList.indexOfFirst { it.rec?.path == (path ?: recLastPath) }.coerceAtLeast(0)
+                        refreshPanel(sel)
+                        if (selected == REC_LOCAL_BOUQUET) panelList.getOrNull(sel)?.let { showInfo(it) }
+                    }
+                }
+            }
+        }
         centreAfterLayout()
+    }
+
+    private fun historySectionStep(direction: Int) {
+        val sections = HistorySections.visible(prefs.historySectionsOrder, prefs.historySectionsHidden)
+        HistorySections.next(sections, historyPanelRef, direction)?.let(::showHistorySection)
     }
 
     private fun showPanel() {
         panelHist = false
+        historyPanelMode = false
         panelPip = false
         if (bouquets.isEmpty()) return
         // w trakcie nagrania albo po powrocie z niego — lista otwiera się na nagraniach
@@ -2794,7 +2868,8 @@ class PlayerActivity : Activity() {
     private fun refreshPanel(sel: Int) {
         val bn = bouquets.getOrNull(panelBouquet)
         val sub = if (bn?.ref == REC_REF && recStack.isNotEmpty()) "  ›  " + recDir.trimEnd('/').substringAfterLast('/') else ""
-        panelTitle.text = if (panelHist) getString(R.string.player_history)
+        panelTitle.text = if (historyPanelMode) "◀  ${historySectionName(historyPanelRef)}  ▶"
+            else if (panelHist) getString(R.string.player_history)
             else (if (panelPip) getString(R.string.pip_pick_title) + ":   " else "") + "◀  ${bn?.name ?: ""}$sub  ▶"
         panelCarousel = carouselFits(panelList)
         adapter.notifyDataSetChanged()
@@ -2888,6 +2963,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun panelBouquetStep(d: Int) {
+        if (historyPanelMode) { historySectionStep(d); return }
         if (bouquets.isEmpty() || panelHist) return
         val generation = ++panelLoadGeneration
         var b = ((panelBouquet + d) % bouquets.size + bouquets.size) % bouquets.size
@@ -5719,9 +5795,8 @@ class PlayerActivity : Activity() {
         (if (REC_REF in prefs.hiddenBouquets) emptyList() else listOf(Bouquet(getString(R.string.player_recordings), REC_REF))) +
         (if (REC_LOCAL_BOUQUET in prefs.hiddenBouquets || prefs.tsMin <= 0) emptyList()
             else listOf(Bouquet(getString(R.string.player_local_recordings), REC_LOCAL_BOUQUET))) +
-        // domyślnie historia na końcu — ◀ z pierwszego bukietu przechodzi od razu na nią;
-        // ukryta historia wraca, gdy ukryto bukiet oglądanego kanału
-        (if (HIST_BOUQUET in prefs.hiddenBouquets && !forceHistory) emptyList() else listOf(Bouquet(getString(R.string.player_history), HIST_BOUQUET))),
+        // Historia pojawia się na liście bukietów tylko tymczasowo, gdy ukryto bukiet oglądanego kanału.
+        (if (forceHistory) listOf(Bouquet(getString(R.string.player_history), HIST_BOUQUET)) else emptyList()),
         prefs.bouquetOrder) { it.ref }
 
     /** Kanały widocznych bukietów dekodera: ref bukietu → (klucz kanału → kanał); null — jeszcze niewczytane. */
@@ -5876,6 +5951,7 @@ class PlayerActivity : Activity() {
     private fun showRecordings(ref: String = recBqRef) {
         recBqRef = ref
         panelHist = false
+        historyPanelMode = false
         val i = bouquets.indexOfFirst { it.ref == ref }
         if (i < 0) { panelOnRec = false; showPanel(); return }      // bukiet „Nagrania” ukryty
         panel.visibility = View.VISIBLE
@@ -5907,6 +5983,7 @@ class PlayerActivity : Activity() {
                 recStack += recDir
                 recDir = r.path
             }
+            if (historyPanelMode) { showHistorySection(historyPanelRef); return }
             panelBouquet -= 1
             panelBouquetStep(1)
             return
