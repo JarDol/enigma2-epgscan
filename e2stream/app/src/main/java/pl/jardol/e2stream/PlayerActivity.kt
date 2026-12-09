@@ -2223,13 +2223,14 @@ class PlayerActivity : Activity() {
         panel.visibility = View.VISIBLE
         resetPanelTimer()
         banner.visibility = View.GONE
-        list.requestFocus()
         if (panelHist) {
             panelList = historyChannels()
             val cur = playList.getOrNull(playIndex)?.ref?.let { OpenWebif.key(it) }
-            refreshPanel(panelList.indexOfFirst { OpenWebif.key(it.ref) == cur }.coerceAtLeast(0))
+            refreshPanel(panelList.indexOfFirst { OpenWebif.key(it.ref) == cur }.coerceAtLeast(0), focusList = true)
             loadPanelEpg()
+            centreAfterLayout(recheckFit = true)
         } else {
+            list.requestFocus()
             val path = panelList.getOrNull(panelIndex())?.rec?.path
             panelList = emptyList()
             refreshPanel(0)
@@ -2254,7 +2255,6 @@ class PlayerActivity : Activity() {
                 }
             }
         }
-        centreAfterLayout()
     }
 
     private fun historySectionStep(direction: Int) {
@@ -2865,7 +2865,7 @@ class PlayerActivity : Activity() {
         return repeat
     }
 
-    private fun refreshPanel(sel: Int) {
+    private fun refreshPanel(sel: Int, focusList: Boolean = false) {
         val bn = bouquets.getOrNull(panelBouquet)
         val sub = if (bn?.ref == REC_REF && recStack.isNotEmpty()) "  ›  " + recDir.trimEnd('/').substringAfterLast('/') else ""
         panelTitle.text = if (historyPanelMode) "◀  ${historySectionName(historyPanelRef)}  ▶"
@@ -2873,8 +2873,10 @@ class PlayerActivity : Activity() {
             else (if (panelPip) getString(R.string.pip_pick_title) + ":   " else "") + "◀  ${bn?.name ?: ""}$sub  ▶"
         panelCarousel = carouselFits(panelList)
         adapter.notifyDataSetChanged()
-        if (panelList.isNotEmpty()) selectPanel(sel)
-        else clearPanelInfo()
+        if (panelList.isNotEmpty()) {
+            if (focusList) list.requestFocus()
+            selectPanel(sel)
+        } else clearPanelInfo()
     }
 
     /** Lista kanałów jako karuzela (bez końca w obie strony) — tylko gdy nie mieści się na ekranie. */
@@ -2938,25 +2940,32 @@ class PlayerActivity : Activity() {
     }
 
     /** Po pierwszym rozłożeniu listy (wysokość znana) — zaznaczenie na środek. */
-    private fun centreAfterLayout() {
-        if (!panelCarousel) return
+    private fun centreAfterLayout(recheckFit: Boolean = false) {
+        if (!panelCarousel && (!recheckFit || panelList.isEmpty())) return
         val generation = ++panelPositionGeneration
         val channels = panelList
         val wanted = panelIndex()
         list.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
             private var attempts = 0
             override fun onGlobalLayout() {
-                val valid = panel.visibility == View.VISIBLE && panelList === channels && panelCarousel &&
+                val valid = panel.visibility == View.VISIBLE && panelList === channels &&
                     panelPositionGeneration == generation && panelIndex() == wanted
                 val sel = list.selectedView
                 val target = ((list.height - (sel?.height ?: 0)) / 2).coerceAtLeast(0)
                 val centred = sel != null && list.height > 0 && kotlin.math.abs(sel.top - target) <= 1
-                if (!valid || centred || attempts == 3) {
-                    if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                } else if (list.height > 0) {
-                    attempts++
-                    sel?.height?.takeIf { it > 0 }?.let { panelRowHeight = it }
-                    selectPanel(wanted)
+                when {
+                    !valid || attempts == 3 -> list.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    list.height <= 0 -> Unit
+                    recheckFit && panelCarousel != carouselFits(channels) -> {
+                        attempts++
+                        refreshPanel(wanted)
+                    }
+                    !panelCarousel || centred -> list.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    else -> {
+                        attempts++
+                        sel?.height?.takeIf { it > 0 }?.let { panelRowHeight = it }
+                        selectPanel(wanted)
+                    }
                 }
             }
         })
@@ -5588,6 +5597,7 @@ class PlayerActivity : Activity() {
             panelList = historyChannels()
             val selected = HistoryOrder.selectedIndex(panelList.map { it.ref }, selectedRef)
             refreshPanel(selected)
+            if (panelHist) centreAfterLayout(recheckFit = true)
             panelList.getOrNull(selected)?.let { showInfo(it) }
         } else {
             adapter.notifyDataSetChanged()

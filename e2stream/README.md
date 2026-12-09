@@ -356,7 +356,8 @@ ExoPlayera (z tunelowaniem i bez) i VLC; w ustawieniach odtwarzania, w menu i po
 ani nagrań — działa przy odtwarzaniu.
 
 **Historia** – ostatnio oglądane kanały ze wszystkich bukietów (domyślnie do 15; Ustawienia → Ogólne → *Historia: liczba kanałów*: 5, 10, 15, 20, 30, 40
-lub 50 — zmniejszenie limitu od razu usuwa najstarsze pozycje). W karuzeli bieżący kanał jest na środku;
+lub 50 — zmniejszenie limitu od razu usuwa najstarsze pozycje). Już przy pierwszym otwarciu bieżący kanał jest zaznaczony,
+a jeśli lista działa jako karuzela, jest na jej środku;
 wcześniej oglądane kanały, także używane w buforach, są nad nim (najnowszy tuż nad bieżącym), a kanały PiP pod nim
 w kolejności numerów PiP. Nowy kanał PiP jest dopisywany na końcu historii bez zmiany kolejności zapisanych pozycji.
 Osobne okno pod klawiszem

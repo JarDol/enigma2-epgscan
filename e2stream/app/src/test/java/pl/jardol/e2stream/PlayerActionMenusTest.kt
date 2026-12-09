@@ -194,7 +194,7 @@ class PlayerActionMenusTest {
         EpgStore(activity).write(main.ref, listOf(base))
         set("panelHist", true)
         set("panelList", listOf(selected))
-        call("refreshPanel", 0)
+        call("refreshPanel", 0, false)
         get<View>("panel").visibility = View.VISIBLE
         set("eitChannel", main)
         set("eitPending", EitEvent(1, start + 30, 3600, "Program", "EIT", "") to null)
@@ -237,6 +237,50 @@ class PlayerActionMenusTest {
         channelList.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
         layout()
         assertEquals(channels.lastIndex, channelList.selectedItemPosition % channels.size)
+    }
+
+    @Test fun firstHistoryOpenFocusesAndCentresPlayingChannelWithItsEpg() {
+        prefs.history = listOf(main.ref to main.name) + (1..14).map { "1:0:1:$it:456:789:0:0:0:0:" to "Channel $it" }
+        val start = System.currentTimeMillis() / 1000 - 120
+        val event = EpgEvent(1, start, 3600, "Playing now", "Playing channel description", "", main.ref, main.name)
+        EpgStore(activity).write(main.ref, listOf(event))
+        val channelList = get<ListView>("list")
+        assertEquals(0, channelList.adapter.count)
+        val playingView = activity.findViewById<View>(R.id.playerView)
+        playingView.isFocusable = true
+        assertTrue(playingView.requestFocus())
+
+        call("showHistory")
+        assertTrue("History must take focus on its first opening", channelList.hasFocus())
+        repeat(4) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS) }
+        drain()
+        assertTrue(get<Boolean>("panelCarousel"))
+        val history = get<List<Channel>>("panelList")
+        assertEquals(main.ref, history[channelList.selectedItemPosition % history.size].ref)
+        val selected = channelList.selectedView!!
+        assertTrue(selected.isSelected)
+        assertTrue(kotlin.math.abs(selected.top - (channelList.height - selected.height) / 2) <= 1)
+        assertEquals("Playing channel description", get<TextView>("infoDesc").text.toString())
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h720dp-land")
+    fun firstHistoryOpenUsesMeasuredViewportToEnableCarousel() {
+        val channelList = get<ListView>("list")
+        assertEquals(0, channelList.height)
+        val estimatedRows = call("listHeight") as Int / (call("rowHeight") as Int)
+        assertTrue(estimatedRows in 2..prefs.historyLimit)
+        prefs.history = listOf(main.ref to main.name) +
+            (1 until estimatedRows).map { "1:0:1:$it:456:789:0:0:0:0:" to "Channel $it" }
+
+        call("showHistory")
+        assertFalse(get<Boolean>("panelCarousel"))
+        repeat(4) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS) }
+
+        assertTrue(get<Boolean>("panelCarousel"))
+        val history = get<List<Channel>>("panelList")
+        assertEquals(main.ref, history[channelList.selectedItemPosition % history.size].ref)
+        val selected = channelList.selectedView!!
+        assertTrue(kotlin.math.abs(selected.top - (channelList.height - selected.height) / 2) <= 1)
     }
 
     @Test fun typedChannelNumberJumpsToChannelOrReportsMissingOne() {
@@ -328,7 +372,7 @@ class PlayerActionMenusTest {
             set("panelHist", history)
             set("panelList", listOf(main, other))
             panel.visibility = View.VISIBLE
-            call("refreshPanel", 1)
+            call("refreshPanel", 1, false)
             channelList.onItemLongClickListener!!.onItemLongClick(channelList, null, 1, 1)
             drain()
             assertEquals(View.VISIBLE, panel.visibility)
@@ -1284,7 +1328,7 @@ class PlayerActionMenusTest {
     @Test fun selectedChannelPipMenuRechecksStateAndKeepsSelection() {
         set("safeMode", false)
         set("panelList", listOf(main, other))
-        call("refreshPanel", 1)
+        call("refreshPanel", 1, false)
         get<View>("panel").visibility = View.VISIBLE
         val channelList = get<ListView>("list")
         channelList.setSelection(1)
@@ -1305,7 +1349,7 @@ class PlayerActionMenusTest {
         val start = System.currentTimeMillis() / 1000 - 60
         EpgStore(activity).write(other.ref, listOf(EpgEvent(1, start, 3600, "Other programme", "", "", other.ref, other.name)))
         set("panelList", listOf(main, other))
-        call("refreshPanel", 1)
+        call("refreshPanel", 1, false)
         get<View>("panel").visibility = View.VISIBLE
         val channelList = get<ListView>("list")
         channelList.setSelection(1)
