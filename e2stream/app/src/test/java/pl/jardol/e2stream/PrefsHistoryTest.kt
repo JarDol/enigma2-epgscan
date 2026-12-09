@@ -23,6 +23,17 @@ class PrefsHistoryTest {
         assertEquals(listOf("B", "a:", "c:"), prefs.history.map { it.first })
     }
 
+    @Test fun historyRemembersLastRealBouquetPerChannel() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit().clear().commit()
+        val prefs = Prefs(context)
+        prefs.historyPush("1:0:1:AB:", "TVP1", "ogolny")
+        prefs.historyPush("1:0:1:ab", "TVP1", HIST_BOUQUET)
+        assertEquals("ogolny", Prefs(context).historyBouquet("1:0:1:AB:"))
+        prefs.historyPush("1:0:1:ab", "TVP1", "kino")
+        assertEquals("kino", prefs.historyBouquet("1:0:1:AB"))
+    }
+
     @Test fun blockedChannelsPersistTheirSourceBouquetAndMatchNormalizedRefs() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit().clear().commit()

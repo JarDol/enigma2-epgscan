@@ -357,10 +357,26 @@ class Prefs(ctx: Context) {
             v.forEach { put(org.json.JSONObject().put("ref", it.first).put("name", it.second)) }
         }.toString())
 
-    fun historyPush(ref: String, name: String) {
+    /** Bukiet, z którego ostatnio oglądano kanał historii: klucz kanału → ref bukietu. */
+    var historyBouquets: Map<String, String>
+        get() = try {
+            val o = org.json.JSONObject(sp.getString("historyBouquets", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (_: Exception) { emptyMap() }
+        set(v) = putS("historyBouquets", org.json.JSONObject(v as Map<*, *>).toString())
+
+    fun historyBouquet(ref: String): String? = historyBouquets[OpenWebif.key(ref)]
+
+    fun historyPush(ref: String, name: String, bouquetRef: String? = null) {
         if (ref.isBlank()) return
         val k = OpenWebif.key(ref)
-        history = (listOf(ref to name) + history.filter { OpenWebif.key(it.first) != k }).take(HISTORY_MAX)
+        val updated = (listOf(ref to name) + history.filter { OpenWebif.key(it.first) != k }).take(HISTORY_MAX)
+        history = updated
+        val old = historyBouquets
+        val keys = updated.mapTo(HashSet()) { OpenWebif.key(it.first) }
+        val next = old.filterKeys { it in keys }.toMutableMap()
+        if (!bouquetRef.isNullOrBlank() && !ChannelNumbering.isVirtual(bouquetRef)) next[k] = bouquetRef
+        if (next != old) historyBouquets = next
     }
 
     fun historyAppend(ref: String, name: String) {
