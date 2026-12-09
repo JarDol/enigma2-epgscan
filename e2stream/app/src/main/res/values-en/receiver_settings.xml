@@ -15,6 +15,7 @@
     <string name="receiver_search_use">Select anyway</string>
     <string name="receiver_recordings">Recordings (receiver drive)</string>
     <string name="receiver_visible_bouquets">Bouquets: visibility and order</string>
+    <string name="receiver_history_sections">History: visibility and order</string>
     <string name="receiver_start_channel">Startup channel — %1$s</string>
     <string name="receiver_plugin_found">EPG Scan %1$s — channels, PIDs and synchronisation via plugin</string>
     <string name="receiver_plugin_missing">EPG Scan plugin unavailable (port %1$d) — using OpenWebif and FTP</string>

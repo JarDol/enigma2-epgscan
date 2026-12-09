@@ -28,6 +28,23 @@ internal object HistoryOrder {
         return history.take((max - 1).coerceAtLeast(0)) + listOf(ref to name).take(max.coerceAtLeast(0))
     }
 
+    /**
+     * Bukiet kanału historii: ostatnio oglądany, gdy jest widoczny i zawiera kanał,
+     * inaczej pierwszy widoczny bukiet z tym kanałem; null — kanał bez widocznego bukietu.
+     */
+    fun bouquetOf(ref: String, last: String?, visible: List<String>, contains: (bouquet: String, key: String) -> Boolean): String? {
+        val key = OpenWebif.key(ref)
+        if (last != null && last in visible && contains(last, key)) return last
+        return visible.firstOrNull { contains(it, key) }
+    }
+
+    /** Wiersze historii bez kanałów spoza widocznych bukietów; [keep] (oglądany, PiP) zawsze zostają. */
+    fun visibleOnly(
+        rows: List<Pair<String, String>>,
+        keep: Set<String>,
+        hasVisibleBouquet: (ref: String) -> Boolean,
+    ): List<Pair<String, String>> = rows.filter { (ref, _) -> OpenWebif.key(ref) in keep || hasVisibleBouquet(ref) }
+
     fun selectedIndex(refs: List<String>, selectedRef: String?): Int {
         if (selectedRef == null) return 0
         val key = OpenWebif.key(selectedRef)

@@ -42,6 +42,7 @@ internal object SettingsBackup {
         "eitOnly" to p.eitOnly, "picons" to p.picons,
         "missingPiconLogo" to p.missingPiconLogo, "piconDir" to p.piconDir,
         "hiddenBouquets" to p.hiddenBouquets, "bouquetOrder" to p.bouquetOrder.joinToString("\n"),
+        "historySectionsHidden" to p.historySectionsHidden, "historySectionsOrder" to p.historySectionsOrder.joinToString("\n"), "historyLimit" to p.historyLimit,
         "channelNumbering" to p.channelNumbering, "quickMenuOrder" to p.quickMenuOrder.joinToString(","),
         "quickMenuVisible" to p.quickMenuVisible, "keyMap" to p.keyMap, "listKeyMap" to p.listKeyMap,
         "keyMapNoBanner" to p.keyMapNoBanner, "keyMapBanner" to p.keyMapBanner,

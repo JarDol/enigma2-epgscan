@@ -7,6 +7,10 @@ internal fun normalizePin(value: String) = value.filter { it in '0'..'9' }.take(
 
 /** Funkcje w przygotowaniu (ukryte w wydaniu stabilnym). */
 const val HISTORY_MAX = 50
+const val HISTORY_DEFAULT = 15
+val HISTORY_LIMITS = listOf(5, 10, 15, 20, 30, 40, 50)
+
+internal fun historyLimitOption(v: Int) = HISTORY_LIMITS.minByOrNull { kotlin.math.abs(it - v) } ?: HISTORY_MAX
 
 object Features {
     /** PiP: kod obecny; włączane ustawieniem „PiP (eksperymentalne)” (Prefs.pipEnabled), domyślnie wyłączone. */
@@ -352,20 +356,55 @@ class Prefs(ctx: Context) {
         get() = try {
             val a = org.json.JSONArray(sp.getString("history", "[]"))
             (0 until a.length()).map { a.getJSONObject(it).let { o -> o.getString("ref") to o.optString("name") } }
+                .take(historyLimit)
         } catch (_: Exception) { emptyList() }
         set(v) = putS("history", org.json.JSONArray().apply {
             v.forEach { put(org.json.JSONObject().put("ref", it.first).put("name", it.second)) }
         }.toString())
 
-    fun historyPush(ref: String, name: String) {
+    /** Bukiet, z którego ostatnio oglądano kanał historii: klucz kanału → ref bukietu. */
+    var historyBouquets: Map<String, String>
+        get() = try {
+            val o = org.json.JSONObject(sp.getString("historyBouquets", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (_: Exception) { emptyMap() }
+        set(v) = putS("historyBouquets", org.json.JSONObject(v as Map<*, *>).toString())
+
+    fun historyBouquet(ref: String): String? = historyBouquets[OpenWebif.key(ref)]
+
+    /** Maksymalna liczba kanałów w historii; zmniejszenie od razu przycina zapisaną listę. */
+    var historyLimit: Int
+        get() = historyLimitOption(sp.getInt("historyLimit", HISTORY_DEFAULT))
+        set(v) {
+            sp.edit().putInt("historyLimit", historyLimitOption(v)).commit()
+            trimHistory()
+        }
+
+    private fun trimHistory() {
+        val stored = try { org.json.JSONArray(sp.getString("history", "[]")).length() } catch (_: Exception) { 0 }
+        val kept = history
+        if (stored > kept.size) history = kept
+        val keys = kept.mapTo(HashSet()) { OpenWebif.key(it.first) }
+        val old = historyBouquets
+        val next = old.filterKeys { it in keys }
+        if (next != old) historyBouquets = next
+    }
+
+    fun historyPush(ref: String, name: String, bouquetRef: String? = null) {
         if (ref.isBlank()) return
         val k = OpenWebif.key(ref)
-        history = (listOf(ref to name) + history.filter { OpenWebif.key(it.first) != k }).take(HISTORY_MAX)
+        val updated = (listOf(ref to name) + history.filter { OpenWebif.key(it.first) != k }).take(historyLimit)
+        history = updated
+        val old = historyBouquets
+        val keys = updated.mapTo(HashSet()) { OpenWebif.key(it.first) }
+        val next = old.filterKeys { it in keys }.toMutableMap()
+        if (!bouquetRef.isNullOrBlank() && !ChannelNumbering.isVirtual(bouquetRef)) next[k] = bouquetRef
+        if (next != old) historyBouquets = next
     }
 
     fun historyAppend(ref: String, name: String) {
         val old = history
-        val updated = HistoryOrder.append(old, ref, name, HISTORY_MAX)
+        val updated = HistoryOrder.append(old, ref, name, historyLimit)
         if (updated != old) history = updated
     }
 
@@ -602,13 +641,24 @@ class Prefs(ctx: Context) {
 
     /** Ukryte bukiety (referencje). */
     var hiddenBouquets: Set<String>
-        get() = HashSet(sp.getStringSet("hiddenBouquets", emptySet()) ?: emptySet())
-        set(v) = sp.edit().putStringSet("hiddenBouquets", HashSet(v)).apply()
+        get() = HashSet(sp.getStringSet("hiddenBouquets", emptySet()) ?: emptySet()).apply { remove(HIST_BOUQUET) }
+        set(v) = sp.edit().putStringSet("hiddenBouquets", HashSet(v.filter { it != HIST_BOUQUET })).apply()
 
     /** Kolejność bukietów (referencje, także wirtualne). */
     var bouquetOrder: List<String>
         get() = s("bouquetOrder").split('\n').filter { it.isNotBlank() }
         set(v) = putS("bouquetOrder", v.joinToString("\n"))
+
+    /** Widoczność i kolejność sekcji w oknie Historii; Historia jest zawsze widoczna. */
+    var historySectionsHidden: Set<String>
+        get() = HashSet(sp.getStringSet("historySectionsHidden", emptySet()) ?: emptySet())
+        set(v) = sp.edit().putStringSet("historySectionsHidden", HashSet(v.filter {
+            it in HistorySections.DEFAULT_ORDER && it != HIST_BOUQUET
+        })).apply()
+
+    var historySectionsOrder: List<String>
+        get() = HistorySections.ordered(s("historySectionsOrder").split('\n').filter { it.isNotBlank() })
+        set(v) = putS("historySectionsOrder", HistorySections.ordered(v).joinToString("\n"))
 
     /** Numeracja kanałów: auto / 100 / 1000 / decoder. */
     var channelNumbering: String

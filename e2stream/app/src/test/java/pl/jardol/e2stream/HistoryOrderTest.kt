@@ -6,6 +6,21 @@ import org.junit.Test
 class HistoryOrderTest {
     private val history = listOf("a:" to "A", "b:" to "B", "c:" to "C", "d:" to "D")
 
+    @Test fun channelBouquetPrefersLastWatchedVisibleBouquetThenFirstVisibleWithChannel() {
+        val members = mapOf("kino" to setOf("X"), "ogolny" to setOf("X", "Y"), "sport" to setOf("X"))
+        val has = { b: String, k: String -> members[b]?.contains(k) == true }
+        assertEquals("sport", HistoryOrder.bouquetOf("X", "sport", listOf("kino", "ogolny", "sport"), has))
+        assertEquals("kino", HistoryOrder.bouquetOf("X", "sport", listOf("kino", "ogolny"), has))
+        assertEquals("ogolny", HistoryOrder.bouquetOf("y:", "kino", listOf("kino", "ogolny"), has))
+        assertEquals(null, HistoryOrder.bouquetOf("y:", "ogolny", listOf("kino", "sport"), has))
+    }
+
+    @Test fun hiddenBouquetChannelsLeaveHistoryExceptWatchedAndPip() {
+        val visible = setOf("A", "C")
+        val rows = HistoryOrder.visibleOnly(history, setOf("B")) { OpenWebif.key(it) in visible }
+        assertEquals(listOf("a:", "b:", "c:"), rows.map { it.first })
+    }
+
     @Test fun placesEarlierViewingAboveCurrentAndPipBelowInSlotOrder() {
         val watching = listOf(
             "current:" to "Current",

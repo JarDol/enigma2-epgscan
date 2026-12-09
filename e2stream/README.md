@@ -94,7 +94,7 @@ Odtwarzacz strumieni z dekodera Enigma2 (OpenPLi / OpenWebif) dla Android TV. Wy
 * Domyślne mapowanie OK i strzałek można zmieniać osobno z paskiem kanału i bez niego.
 * Przegląd timerów nagrań dekodera z usuwaniem oraz usuwanie plików nagrań z menu długiego OK.
 * Historia przełączeń z konfigurowalnym czasem przechowywania; długie OK na zrealizowanej pozycji otwiera szczegóły z potwierdzanym usuwaniem. Jeśli nagranie z historii zostało już skasowane, szczegóły pozwalają usunąć nieaktualny wpis.
-* Ustawienia → *Bukiety: widoczne i kolejność* pozwalają ukrywać bukiety i zmieniać ich kolejność (także Historii i Nagrań). Kolejność bukietów dekodera wyznacza ich numery (ukryte zachowują numer). *Numeracja kanałów*: Auto (domyślnie), 100, 1000 lub z dekodera. Numer kanału to numer bukietu i pozycja na liście — przy zakresie 100 pierwszy bukiet ma kanały 101–199, przy 1000: 1001–1999; Auto przełącza numerację wszystkich bukietów na 1000, gdy widoczny bukiet ma ponad 99 kanałów. Kanał obecny w kilku bukietach ma w każdym inny numer; Historia i nagrania nie mają numerów.
+* Ustawienia → *Bukiety: widoczne i kolejność* pozwalają ukrywać bukiety i zmieniać ich kolejność; co najmniej jeden bukiet z kanałami dekodera musi pozostać widoczny. Nagrania z dekodera i lokalne można tu nadal włączać i wyłączać. *Historia: widoczność i kolejność* ustawia osobną listę okna Historii: Historia jest zawsze widoczna, a sekcje nagrań można wyłączyć i przestawić. W oknie Historii klawisze ◀/▶ przełączają widoczne sekcje; podczas odtwarzania nagrania okno otwiera się na odpowiadającej mu liście. Kolejność bukietów dekodera wyznacza ich numery (ukryte zachowują numer). *Numeracja kanałów*: Auto (domyślnie), 100, 1000 lub z dekodera. Numer kanału to numer bukietu i pozycja na liście — przy zakresie 100 pierwszy bukiet ma kanały 101–199, przy 1000: 1001–1999; Auto przełącza numerację wszystkich bukietów na 1000, gdy widoczny bukiet ma ponad 99 kanałów. Kanał obecny w kilku bukietach ma w każdym inny numer; Historia pokazuje numer z bukietu, z którego ostatnio oglądano kanał, nagrania nie mają numerów.
 * Lista kanałów i historia, które nie mieszczą się na ekranie, działają jak karuzela: zaznaczony kanał jest na środku, a lista zawija się w obie strony. Krótkie listy i nagrania pozostają zwykłymi listami.
 * Wybór widocznych bukietów, PIN do ustawień (odblokowanie na wybrany czas, wyjście z aplikacji blokuje, z opisanym wyżej wyjątkiem podczas parowania Android TV), aktualizacja aplikacji z GitHub (menu → Aktualizacja). Podczas pobierania widoczny jest jeden wskaźnik rzeczywistego postępu, który znika przed otwarciem instalatora; przy nieznanym rozmiarze pliku nie pokazuje procentu.
 * Ustawienia → Informacje i aktualizacje → *Wariant aplikacji* pozwala zainstalować wariant tylko z ExoPlayerem lub z ExoPlayerem i VLC. Aplikacja dobiera VLC do obsługiwanej architektury ARM; Android wymaga potwierdzenia instalacji. Warianty mają ten sam identyfikator i podpis, a kolejne aktualizacje zachowują wybrany wariant. Wydanie zawiera również uniwersalny APK dla starszych aktualizatorów. Samo odinstalowanie aplikacji może usunąć jej dane.
@@ -355,12 +355,12 @@ hh:mm:ss.
 ExoPlayera (z tunelowaniem i bez) i VLC; w ustawieniach odtwarzania, w menu i pod klawiszem pilota. Nie zmienia bufora
 ani nagrań — działa przy odtwarzaniu.
 
-**Historia** – ostatnio oglądane kanały ze wszystkich bukietów (do 50). W karuzeli bieżący kanał jest na środku;
+**Historia** – ostatnio oglądane kanały ze wszystkich bukietów (domyślnie do 15; Ustawienia → Ogólne → *Historia: liczba kanałów*: 5, 10, 15, 20, 30, 40
+lub 50 — zmniejszenie limitu od razu usuwa najstarsze pozycje). W karuzeli bieżący kanał jest na środku;
 wcześniej oglądane kanały, także używane w buforach, są nad nim (najnowszy tuż nad bieżącym), a kanały PiP pod nim
 w kolejności numerów PiP. Nowy kanał PiP jest dopisywany na końcu historii bez zmiany kolejności zapisanych pozycji.
 Osobne okno pod klawiszem
-▼ (▲ — zwykła lista kanałów; przypisanie do zmiany w klawiszach, akcja *Lista kanałów — historia*). Dodatkowo bukiet
-„Historia” na końcu listy bukietów (◀ z pierwszego bukietu), do ukrycia w *Widocznych bukietach*.
+▼ (▲ — zwykła lista kanałów; przypisanie do zmiany w klawiszach, akcja *Lista kanałów — historia*). Gdy ukryty zostanie bukiet aktualnie oglądanego kanału, zwykła lista kanałów pokazuje tymczasowy bukiet „Historia”, z którego można przejść ◀/▶ do widocznych bukietów.
 
 **Pamięć masowa** – jedno miejsce na nośnik i wszystko, co z niego korzysta:
 * nośnik: dysk USB / karta, pamięć urządzenia (tylko za zgodą — zużycie pamięci flash) albo „Brak”,

@@ -15,6 +15,7 @@
     <string name="receiver_search_use">Wybierz mimo to</string>
     <string name="receiver_recordings">Nagrania (z dysku dekodera)</string>
     <string name="receiver_visible_bouquets">Bukiety: widoczne i kolejność</string>
+    <string name="receiver_history_sections">Historia: widoczność i kolejność</string>
     <string name="receiver_start_channel">Kanał startowy — %1$s</string>
     <string name="receiver_plugin_found">EPG Scan %1$s — kanały, PID-y i synchronizacja przez wtyczkę</string>
     <string name="receiver_plugin_missing">Brak wtyczki EPG Scan (port %1$d) — używam OpenWebif i FTP</string>
