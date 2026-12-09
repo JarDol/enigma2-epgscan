@@ -66,6 +66,7 @@
     <string name="setting_delete_and_download_icons_again" formatted="false">Delete and download icons again</string>
     <string name="setting_visible_bouquets" formatted="false">Bouquets: visibility and order</string>
     <string name="setting_history_sections" formatted="false">History: visibility and order</string>
+    <string name="setting_history_limit">History: number of channels</string>
     <string name="setting_channel_numbering">Channel numbering</string>
     <string name="setting_menu_items_and_order" formatted="false">Menu items and order</string>
     <string name="setting_remote_control_key_mapping" formatted="false">Remote control key mapping</string>

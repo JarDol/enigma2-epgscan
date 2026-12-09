@@ -256,6 +256,16 @@ class SettingsActivity : Activity() {
         },
         Item.Action(getString(R.string.setting_visible_bouquets), { if (p.hiddenBouquets.isEmpty()) getString(R.string.settings_all) else getString(R.string.settings_hidden_count, p.hiddenBouquets.size) }) { chooseBouquets() },
         Item.Action(getString(R.string.setting_history_sections)) { chooseHistorySections() },
+        Item.Action(getString(R.string.setting_history_limit), { p.historyLimit.toString() }) {
+            TvDialog.single(this, getString(R.string.setting_history_limit), HISTORY_LIMITS.map { it.toString() },
+                HISTORY_LIMITS.indexOf(p.historyLimit).coerceAtLeast(0)) { w ->
+                if (p.historyLimit != HISTORY_LIMITS[w]) {
+                    p.historyLimit = HISTORY_LIMITS[w]
+                    markChanged("limit historii = ${HISTORY_LIMITS[w]}")
+                    items = buildItems(); refresh()
+                }
+            }
+        },
         Item.Action(getString(R.string.setting_channel_numbering), { numberingLabel(p.channelNumbering) }) {
             val modes = ChannelNumbering.MODES
             TvDialog.single(this, getString(R.string.setting_channel_numbering), modes.map { numberingLabel(it) },

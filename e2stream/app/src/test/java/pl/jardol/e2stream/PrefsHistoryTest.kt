@@ -48,6 +48,26 @@ class PrefsHistoryTest {
         assertEquals(setOf(REC_BOUQUET), Prefs(context).historySectionsHidden)
     }
 
+    @Test fun loweringHistoryLimitTrimsStoredHistoryAndBouquets() {
+        val context = RuntimeEnvironment.getApplication()
+        val sp = context.getSharedPreferences("e2stream", Context.MODE_PRIVATE)
+        sp.edit().clear().commit()
+        val prefs = Prefs(context)
+        assertEquals(HISTORY_MAX, prefs.historyLimit)
+        (1..12).forEach { prefs.historyPush("1:0:1:$it:", "C$it", "b$it") }
+        prefs.historyLimit = 10
+        assertEquals(10, org.json.JSONArray(sp.getString("history", "[]")).length())
+        prefs.historyLimit = 5
+        val kept = (12 downTo 8).map { "1:0:1:$it:" }
+        assertEquals(kept, Prefs(context).history.map { it.first })
+        assertEquals(5, org.json.JSONArray(sp.getString("history", "[]")).length())
+        assertEquals(kept.map { OpenWebif.key(it) }.toSet(), prefs.historyBouquets.keys)
+        prefs.historyAppend("1:0:1:99:", "X")
+        assertEquals(kept.take(4) + "1:0:1:99:", prefs.history.map { it.first })
+        prefs.historyLimit = 7
+        assertEquals(5, prefs.historyLimit)
+    }
+
     @Test fun blockedChannelsPersistTheirSourceBouquetAndMatchNormalizedRefs() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("e2stream", Context.MODE_PRIVATE).edit().clear().commit()

@@ -7,6 +7,9 @@ internal fun normalizePin(value: String) = value.filter { it in '0'..'9' }.take(
 
 /** Funkcje w przygotowaniu (ukryte w wydaniu stabilnym). */
 const val HISTORY_MAX = 50
+val HISTORY_LIMITS = listOf(5, 10, 15, 20, 30, 40, 50)
+
+internal fun historyLimitOption(v: Int) = HISTORY_LIMITS.minByOrNull { kotlin.math.abs(it - v) } ?: HISTORY_MAX
 
 object Features {
     /** PiP: kod obecny; włączane ustawieniem „PiP (eksperymentalne)” (Prefs.pipEnabled), domyślnie wyłączone. */
@@ -352,6 +355,7 @@ class Prefs(ctx: Context) {
         get() = try {
             val a = org.json.JSONArray(sp.getString("history", "[]"))
             (0 until a.length()).map { a.getJSONObject(it).let { o -> o.getString("ref") to o.optString("name") } }
+                .take(historyLimit)
         } catch (_: Exception) { emptyList() }
         set(v) = putS("history", org.json.JSONArray().apply {
             v.forEach { put(org.json.JSONObject().put("ref", it.first).put("name", it.second)) }
@@ -367,10 +371,28 @@ class Prefs(ctx: Context) {
 
     fun historyBouquet(ref: String): String? = historyBouquets[OpenWebif.key(ref)]
 
+    /** Maksymalna liczba kanałów w historii; zmniejszenie od razu przycina zapisaną listę. */
+    var historyLimit: Int
+        get() = historyLimitOption(sp.getInt("historyLimit", HISTORY_MAX))
+        set(v) {
+            sp.edit().putInt("historyLimit", historyLimitOption(v)).commit()
+            trimHistory()
+        }
+
+    private fun trimHistory() {
+        val stored = try { org.json.JSONArray(sp.getString("history", "[]")).length() } catch (_: Exception) { 0 }
+        val kept = history
+        if (stored > kept.size) history = kept
+        val keys = kept.mapTo(HashSet()) { OpenWebif.key(it.first) }
+        val old = historyBouquets
+        val next = old.filterKeys { it in keys }
+        if (next != old) historyBouquets = next
+    }
+
     fun historyPush(ref: String, name: String, bouquetRef: String? = null) {
         if (ref.isBlank()) return
         val k = OpenWebif.key(ref)
-        val updated = (listOf(ref to name) + history.filter { OpenWebif.key(it.first) != k }).take(HISTORY_MAX)
+        val updated = (listOf(ref to name) + history.filter { OpenWebif.key(it.first) != k }).take(historyLimit)
         history = updated
         val old = historyBouquets
         val keys = updated.mapTo(HashSet()) { OpenWebif.key(it.first) }
@@ -381,7 +403,7 @@ class Prefs(ctx: Context) {
 
     fun historyAppend(ref: String, name: String) {
         val old = history
-        val updated = HistoryOrder.append(old, ref, name, HISTORY_MAX)
+        val updated = HistoryOrder.append(old, ref, name, historyLimit)
         if (updated != old) history = updated
     }
 
