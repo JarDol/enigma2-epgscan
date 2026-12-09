@@ -53,7 +53,7 @@ class PrefsHistoryTest {
         val sp = context.getSharedPreferences("e2stream", Context.MODE_PRIVATE)
         sp.edit().clear().commit()
         val prefs = Prefs(context)
-        assertEquals(HISTORY_MAX, prefs.historyLimit)
+        assertEquals(HISTORY_DEFAULT, prefs.historyLimit)
         (1..12).forEach { prefs.historyPush("1:0:1:$it:", "C$it", "b$it") }
         prefs.historyLimit = 10
         assertEquals(10, org.json.JSONArray(sp.getString("history", "[]")).length())

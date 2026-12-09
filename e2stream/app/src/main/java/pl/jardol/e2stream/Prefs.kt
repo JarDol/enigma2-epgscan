@@ -7,6 +7,7 @@ internal fun normalizePin(value: String) = value.filter { it in '0'..'9' }.take(
 
 /** Funkcje w przygotowaniu (ukryte w wydaniu stabilnym). */
 const val HISTORY_MAX = 50
+const val HISTORY_DEFAULT = 15
 val HISTORY_LIMITS = listOf(5, 10, 15, 20, 30, 40, 50)
 
 internal fun historyLimitOption(v: Int) = HISTORY_LIMITS.minByOrNull { kotlin.math.abs(it - v) } ?: HISTORY_MAX
@@ -373,7 +374,7 @@ class Prefs(ctx: Context) {
 
     /** Maksymalna liczba kanałów w historii; zmniejszenie od razu przycina zapisaną listę. */
     var historyLimit: Int
-        get() = historyLimitOption(sp.getInt("historyLimit", HISTORY_MAX))
+        get() = historyLimitOption(sp.getInt("historyLimit", HISTORY_DEFAULT))
         set(v) {
             sp.edit().putInt("historyLimit", historyLimitOption(v)).commit()
             trimHistory()
