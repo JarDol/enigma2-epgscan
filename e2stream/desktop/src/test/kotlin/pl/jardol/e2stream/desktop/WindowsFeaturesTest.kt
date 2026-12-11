@@ -121,6 +121,23 @@ class WindowsFeaturesTest {
             dir.listFiles()?.forEach { it.delete() }
             dir.delete()
         }
+
+    }
+
+    @Test
+    fun historyLimitAndAndroidOrderKeepCurrentAndPipInPlace() {
+        var saved = "[]"
+        repeat(8) { saved = ChannelHistory.push(saved, HistoryEntry("ref$it", "Kanał $it", "b"), 5) }
+        val entries = ChannelHistory.parse(saved)
+        assertEquals(5, entries.size)
+        assertEquals(listOf("Kanał 4", "Kanał 5", "Kanał 7", "Kanał 6", "Kanał 3"),
+            ChannelHistory.orderedAroundCurrent(entries, "ref7", mapOf(serviceKey("ref3") to 2, serviceKey("ref6") to 1)).map { it.name })
+        assertEquals(2, ChannelHistory.selectedIndex(entries, null, "ref5"))
+        assertEquals(1, ChannelHistory.selectedIndex(entries, "ref6", "ref5"))
+        assertEquals(0, ChannelHistory.selectedIndex(entries, null, "missing"))
+        val restored = SettingsBackup.restore(DesktopConfig(), SettingsBackup.backup(DesktopConfig(historyLimit = 15, historyOrder = "current"))).config
+        assertEquals(15, restored.historyLimit)
+        assertEquals("current", restored.historyOrder)
     }
 
     @Test

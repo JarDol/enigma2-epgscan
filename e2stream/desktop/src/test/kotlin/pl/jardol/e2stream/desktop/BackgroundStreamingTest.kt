@@ -10,11 +10,75 @@ import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class BackgroundStreamingTest {
+    @Test
+    fun scrambleSamplesFollowLiveTunnelAndTimeshiftStreams() {
+        val directory = Files.createTempDirectory("e2stream-scramble").toFile()
+        val executor = Executors.newCachedThreadPool()
+        val finish = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        val data = ByteArray(TimeshiftBuffer.PACKET * 250)
+        for (offset in data.indices step TimeshiftBuffer.PACKET) {
+            data[offset] = 0x47
+            data[offset + 1] = 0x01
+            data[offset + 2] = 0x01
+            data[offset + 3] = 0x90.toByte()
+        }
+        server.executor = executor
+        server.createContext("/stream") { exchange ->
+            try {
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { out ->
+                    out.write(data)
+                    out.flush()
+                    finish.await(10, TimeUnit.SECONDS)
+                }
+            } finally {
+                exchange.close()
+            }
+        }
+        server.start()
+        val url = "http://127.0.0.1:${server.address.port}/stream"
+        val tap = StreamTap(url, null, null) { TsStreamFixer(1, { null }, waitForPcr = false, log = {}) }
+        val fixer = TsStreamFixer(1, { null }, waitForPcr = false, log = {})
+        val session = TimeshiftSession(TimeshiftBuffer(directory, 10, reserveBytes = 0), url, null, fixer = fixer)
+        try {
+            val connection = URI(tap.url).toURL().openConnection().apply {
+                connectTimeout = 2_000
+                readTimeout = 5_000
+            }
+            connection.getInputStream().use { input ->
+                assertEquals(0x47, input.read())
+                val deadline = System.currentTimeMillis() + 5_000
+                var tunnelPackets = 0L
+                var tunnelScrambled = 0L
+                while ((tunnelPackets < 250 || session.buffer.total < data.size) && System.currentTimeMillis() < deadline) {
+                    tap.activeFixer?.takeScramble()?.let { (packets, scrambled) ->
+                        tunnelPackets += packets
+                        tunnelScrambled += scrambled
+                    }
+                    Thread.sleep(10)
+                }
+                assertTrue(session.buffer.total >= data.size)
+                assertNotNull(tap.activeFixer)
+                assertEquals(250L to 250L, tunnelPackets to tunnelScrambled)
+                assertEquals(250L to 250L, fixer.takeScramble())
+            }
+        } finally {
+            finish.countDown()
+            tap.close()
+            session.close()
+            server.stop(0)
+            executor.shutdownNow()
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun clientWaitsForNewDataWhenRecordingTemporarilyEmptiesBuffer() {
         val directory = Files.createTempDirectory("e2stream-reader-empty").toFile()

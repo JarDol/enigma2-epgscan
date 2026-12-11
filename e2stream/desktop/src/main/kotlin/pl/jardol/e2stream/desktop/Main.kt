@@ -8,6 +8,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -156,12 +158,19 @@ fun main() {
             }
             var busy by remember { mutableStateOf(false) }
             var catalog by remember { mutableStateOf<DecoderCatalog?>(null) }
+            val bouquetCounts = remember { mutableMapOf<String, Int>() }
+            var visibleMembers by remember { mutableStateOf<Set<String>?>(null) }
+            var visibleMemberBouquets by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+            var membershipGeneration by remember { mutableIntStateOf(0) }
             var selectedBouquet by remember { mutableStateOf<Bouquet?>(null) }
+            var bouquetLoadGeneration by remember { mutableIntStateOf(0) }
+            var playbackRequestGeneration by remember { mutableIntStateOf(0) }
             var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
             var nowEvents by remember { mutableStateOf<Map<String, NowEvent>>(emptyMap()) }
             var epgError by remember { mutableStateOf<String?>(null) }
             var pluginStatus by remember { mutableStateOf("nie sprawdzono") }
             var showChannelList by remember { mutableStateOf(false) }
+            var historySection by remember { mutableStateOf<String?>(null) }
             var showMenu by navigation::showMenu
             var channelListSelected by remember { mutableIntStateOf(0) }
             var captureButton by remember { mutableStateOf<VirtualRemoteKey?>(null) }
@@ -202,8 +211,14 @@ fun main() {
             var vlcSession by remember { mutableStateOf<VlcSession?>(null) }
             var playingChannel by remember { mutableStateOf<Channel?>(null) }
             var previousChannel by remember { mutableStateOf<Channel?>(null) }
+            var blockedTrial by remember { mutableStateOf<String?>(null) }
+            var playbackIssueRef by remember { mutableStateOf<String?>(null) }
+            var scrambledRef by remember { mutableStateOf<String?>(null) }
+            fun blockedKeys(): Set<String> = ChannelHistory.parse(config.blockedChannels).mapTo(mutableSetOf()) { serviceKey(it.ref) }
+            fun isBlocked(ref: String): Boolean = serviceKey(ref) in blockedKeys()
             // Kanały, po których przełączają Kanał +/−; lista kanałów może w tym czasie pokazywać inny bukiet lub nagrania.
             var playList by remember { mutableStateOf<List<Channel>>(emptyList()) }
+            var playBouquetRef by remember { mutableStateOf<String?>(null) }
             var recDir by remember { mutableStateOf("") }
             var recStack by remember { mutableStateOf<List<String>>(emptyList()) }
             var recRows by remember { mutableStateOf<Map<String, Recording>>(emptyMap()) }
@@ -562,7 +577,7 @@ fun main() {
             }
 
             fun visibleBouquets(): List<Bouquet> {
-                val all = catalog?.bouquets.orEmpty()
+                val all = BouquetOrder.arrange(catalog?.bouquets.orEmpty(), config.bouquetOrder)
                 return all.filter { it.ref !in config.hiddenBouquets }.ifEmpty { all }
             }
 
@@ -570,10 +585,46 @@ fun main() {
             fun listBouquets(): List<Bouquet> {
                 val tv = visibleBouquets()
                 if (catalog == null) return tv
-                return tv + listOfNotNull(
+                return BouquetOrder.arrange(tv + listOfNotNull(
                     RECORDINGS_BOUQUET.takeIf { REC_BOUQUET !in config.hiddenBouquets },
                     LOCAL_RECORDINGS_BOUQUET.takeIf { LOCAL_REC_BOUQUET !in config.hiddenBouquets },
-                )
+                ), config.bouquetOrder)
+            }
+
+            suspend fun numberingStep(current: DesktopConfig, currentCatalog: DecoderCatalog): Int {
+                if (current.channelNumbering != "auto") return ChannelNumbering.step(current.channelNumbering, emptyList())
+                val visible = currentCatalog.bouquets.filterNot { it.ref in current.hiddenBouquets }.ifEmpty { currentCatalog.bouquets }
+                val missing = visible.filterNot { it.ref in bouquetCounts }
+                if (missing.isNotEmpty()) {
+                    val counts = withContext(Dispatchers.IO) {
+                        kotlinx.coroutines.coroutineScope {
+                            val limit = Semaphore(4)
+                            missing.map { bouquet ->
+                                async {
+                                    limit.withPermit {
+                                        bouquet.ref to DecoderClient(current).loadChannels(bouquet, currentCatalog.usesPlugin).size
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                    if (catalog !== currentCatalog || config.host != current.host ||
+                        config.hiddenBouquets != current.hiddenBouquets || config.channelNumbering != current.channelNumbering ||
+                        config.bouquetOrder != current.bouquetOrder
+                    ) throw CancellationException("Dekoder lub ustawienia numeracji zostały zmienione")
+                    bouquetCounts.putAll(counts)
+                }
+                return ChannelNumbering.step(current.channelNumbering, visible.mapNotNull { bouquetCounts[it.ref] })
+            }
+
+            suspend fun numberedChannels(
+                loaded: List<Channel>,
+                bouquet: Bouquet,
+                current: DesktopConfig,
+                currentCatalog: DecoderCatalog,
+            ): List<Channel> {
+                val ordered = BouquetOrder.arrange(currentCatalog.bouquets, current.bouquetOrder)
+                return ChannelNumbering.apply(loaded, ordered.indexOfFirst { it.ref == bouquet.ref }, numberingStep(current, currentCatalog))
             }
 
             // EIT ze strumienia: tunel do VLC (bez timeshiftu) i wersja danych do odświeżenia paska.
@@ -630,6 +681,68 @@ fun main() {
             fun closeBackground(background: BackgroundTimeshift) {
                 closePipPlayer(background)
                 closeBuffer(background.session)
+            }
+
+            fun dropOrphanBuffers() {
+                val members = visibleMembers ?: return
+                val blocked = blockedKeys()
+                backgroundBuffers.snapshot().forEach { (key, background) ->
+                    if (canDropBackground(
+                            key, members, blocked, playingChannel?.let { serviceKey(it.ref) },
+                            key in activeRecordings || background.session.buffer.isRecording, recordingStarts,
+                        )
+                    ) {
+                        backgroundBuffers.take(key)?.let(::closeBackground)
+                    }
+                }
+            }
+
+            fun refreshVisibleMembers() {
+                val currentCatalog = catalog ?: return
+                val current = config
+                val generation = ++membershipGeneration
+                visibleMembers = null
+                val bouquets = currentCatalog.bouquets.filterNot { it.ref in current.hiddenBouquets }.ifEmpty { currentCatalog.bouquets }
+                scope.launch {
+                    try {
+                        val indexed = withContext(Dispatchers.IO) {
+                            kotlinx.coroutines.coroutineScope {
+                                val limit = Semaphore(4)
+                                bouquets.map { bouquet ->
+                                    async {
+                                        limit.withPermit {
+                                            bouquet.ref to DecoderClient(current).loadChannels(bouquet, currentCatalog.usesPlugin)
+                                                .map { serviceKey(it.ref) }
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                        if (generation == membershipGeneration && catalog === currentCatalog &&
+                            config.hiddenBouquets == current.hiddenBouquets && config.host == current.host
+                        ) {
+                            val associations = linkedMapOf<String, String>()
+                            indexed.forEach { (bouquet, channels) -> channels.forEach { associations.putIfAbsent(it, bouquet) } }
+                            val keys = associations.keys.toSet()
+                            visibleMemberBouquets = associations
+                            visibleMembers = keys
+                            if (playBouquetRef in current.hiddenBouquets) {
+                                val currentChannel = playingChannel
+                                val retained = ChannelHistory.parse(config.history).map { Channel(0, it.name, it.ref) }
+                                    .filter { serviceKey(it.ref) in keys }
+                                playList = (listOfNotNull(currentChannel) + retained).distinctBy { serviceKey(it.ref) }
+                            }
+                            dropOrphanBuffers()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (generation == membershipGeneration) {
+                            status = "Nie udało się sprawdzić kanałów widocznych bukietów: ${e.message ?: "błąd połączenia"}."
+                            AppLog.i(status)
+                        }
+                    }
+                }
             }
 
             fun evictBackground(background: BackgroundTimeshift) {
@@ -824,7 +937,15 @@ fun main() {
                 bannerNowNext = cur?.asNow() to next?.asNow()
             }
 
-            fun startChannel(channel: Channel, keepOldForPip: Boolean = false, onStarted: (() -> Unit)? = null) {
+            fun startChannel(channel: Channel, keepOldForPip: Boolean = false, tryBlocked: Boolean = false, onStarted: (() -> Unit)? = null) {
+                playbackRequestGeneration++
+                val key = serviceKey(channel.ref)
+                val continuingTrial = blockedTrial == key && playingChannel?.let { serviceKey(it.ref) } == key
+                if (isBlocked(channel.ref) && !tryBlocked && !continuingTrial) {
+                    status = "Kanał ${channel.name} jest zablokowany."
+                    return
+                }
+                if (!continuingTrial) blockedTrial = null
                 val oldTs = timeshift
                 val oldPlaying = playingChannel
                 if (oldTs != null && oldPlaying != null && serviceKey(oldPlaying.ref) != serviceKey(channel.ref) &&
@@ -837,7 +958,7 @@ fun main() {
                             try {
                                 withContext(Dispatchers.IO) { oldTs.buffer.stopRecording("zmiana kanału") }
                                 if (timeshift === oldTs && playingChannel?.ref == oldPlaying.ref) {
-                                    startChannel(channel, keepOldForPip, onStarted)
+                                    startChannel(channel, keepOldForPip, tryBlocked, onStarted)
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -933,7 +1054,12 @@ fun main() {
                     val current = playingChannel
                     if (current != null && current.ref != channel.ref) previousChannel = current
                     playingChannel = channel
-                    if (!isRecordingsBouquet(selectedBouquet?.ref) && channels.any { it.ref == channel.ref }) playList = channels
+                    if (!isRecordingsBouquet(selectedBouquet?.ref) && selectedBouquet?.ref !in config.hiddenBouquets &&
+                        channels.any { serviceKey(it.ref) == serviceKey(channel.ref) }
+                    ) {
+                        playList = channels
+                        playBouquetRef = selectedBouquet?.ref
+                    }
                     captureButton = null
                     logInfo("Otwieranie strumienia: ${channel.name}")
                     saveConfig(
@@ -943,9 +1069,12 @@ fun main() {
                             history = ChannelHistory.push(
                                 config.history,
                                 HistoryEntry(channel.ref, channel.name, selectedBouquet?.ref?.takeIf { !isRecordingsBouquet(it) } ?: config.lastBouquetRef),
+                                config.historyLimit,
                             ),
                         ),
                     )
+                    if (tryBlocked) blockedTrial = key
+                    dropOrphanBuffers()
                     onStarted?.invoke()
                 } catch (e: Exception) {
                     if (resumed != null && resumed !== timeshift) closeBuffer(resumed)
@@ -960,6 +1089,10 @@ fun main() {
             }
 
             fun addPipChannel(channel: Channel, position: Int? = null, bouquetRef: String? = null) {
+                if (isBlocked(channel.ref)) {
+                    status = "Kanał ${channel.name} jest zablokowany — nie można dodać go do PiP."
+                    return
+                }
                 if (!config.pipEnabled || config.tsMin <= 0 || (timeshift == null && playingRecording == null)) {
                     status = "PiP wymaga włączonego timeshiftu i odtwarzania."
                     return
@@ -1034,6 +1167,7 @@ fun main() {
                     saveConfig(config.copy(history = ChannelHistory.addPip(
                         config.history,
                         HistoryEntry(channel.ref, channel.name, bouquet ?: previousEntry?.bouquet ?: config.lastBouquetRef),
+                        config.historyLimit,
                     )))
                 } catch (e: Exception) {
                     if (target.pip != null) closePipPlayer(target) else player?.close()
@@ -1086,6 +1220,10 @@ fun main() {
                     status = "Zamiana PiP jest dostępna podczas oglądania kanału."
                     return
                 }
+                if (isBlocked(previous.ref)) {
+                    status = "Odblokuj bieżący kanał przed zamianą PiP."
+                    return
+                }
                 val position = pipWindows.indexOf(background)
                 if (position < 0) return
                 startChannel(background.channel, keepOldForPip = true) {
@@ -1104,6 +1242,8 @@ fun main() {
             DisposableEffect(Unit) { onDispose { localRecordingServer.close() } }
 
             fun playRecording(recording: Recording) {
+                playbackRequestGeneration++
+                blockedTrial = null
                 if (!closeTimeshift(preserveRecording = true)) return
                 saveRecordingPosition()
                 finishSeekPreview()
@@ -1131,6 +1271,8 @@ fun main() {
             }
 
             fun stopPlayback(message: String) {
+                playbackRequestGeneration++
+                blockedTrial = null
                 saveRecordingPosition()
                 finishSeekPreview()
                 recPendingTarget = null
@@ -1152,6 +1294,7 @@ fun main() {
             }
 
             suspend fun loadRecordings(dir: String, select: String? = null): Boolean {
+                val generation = ++bouquetLoadGeneration
                 selectedBouquet = RECORDINGS_BOUQUET
                 channels = emptyList()
                 nowEvents = emptyMap()
@@ -1160,6 +1303,7 @@ fun main() {
                 return try {
                     val current = config
                     val (directory, items) = withContext(Dispatchers.IO) { DecoderClient(current).movies(dir) }
+                    if (generation != bouquetLoadGeneration) return false
                     recDir = directory
                     val rows = buildList {
                         if (recStack.isNotEmpty()) add(Recording(REC_UP, "‹ wstecz", isDir = true))
@@ -1175,22 +1319,26 @@ fun main() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (generation != bouquetLoadGeneration) return false
                     channels = emptyList()
                     recRows = emptyMap()
                     status = "Nie udało się pobrać nagrań: ${e.message ?: "nieznany błąd"}"
                     false
                 } finally {
-                    busy = false
+                    if (generation == bouquetLoadGeneration) busy = false
                 }
             }
 
             suspend fun loadLocalRecordings(select: String? = null): Boolean {
+                val generation = ++bouquetLoadGeneration
+                busy = false
                 selectedBouquet = LOCAL_RECORDINGS_BOUQUET
                 channels = emptyList()
                 nowEvents = emptyMap()
                 channelListSelected = 0
                 val current = config
                 val items = withContext(Dispatchers.IO) { runCatching { LocalRecordings.list(current) }.getOrDefault(emptyList()) }
+                if (generation != bouquetLoadGeneration) return false
                 recRows = items.associateBy { REC_PREFIX + it.path }
                 channels = items.mapIndexed { index, item -> Channel(index + 1, item.title, REC_PREFIX + item.path) }
                 val wanted = select ?: playingRecording?.path
@@ -1216,25 +1364,34 @@ fun main() {
                 if (bouquet.ref == REC_BOUQUET) return loadRecordings(recDir)
                 if (bouquet.ref == LOCAL_REC_BOUQUET) return loadLocalRecordings()
                 val currentCatalog = catalog ?: return false
+                val generation = ++bouquetLoadGeneration
+                val selectedRef = channels.getOrNull(channelListSelected)?.ref.takeIf { selectedBouquet?.ref == bouquet.ref }
                 selectedBouquet = bouquet
                 channels = emptyList()
                 nowEvents = emptyMap()
                 channelListSelected = 0
                 busy = true
                 return try {
-                    channels = withContext(Dispatchers.IO) {
-                        DecoderClient(config).loadChannels(bouquet, currentCatalog.usesPlugin)
-                    }
+                    val current = config
+                    val loaded = withContext(Dispatchers.IO) { DecoderClient(current).loadChannels(bouquet, currentCatalog.usesPlugin) }
+                    if (generation != bouquetLoadGeneration || catalog !== currentCatalog) return false
+                    bouquetCounts[bouquet.ref] = loaded.size
+                    val step = numberingStep(current, currentCatalog)
+                    if (generation != bouquetLoadGeneration || catalog !== currentCatalog) return false
+                    val ordered = BouquetOrder.arrange(currentCatalog.bouquets, current.bouquetOrder)
+                    channels = ChannelNumbering.apply(loaded, ordered.indexOfFirst { it.ref == bouquet.ref }, step)
+                    channelListSelected = channels.indexOfFirst { it.ref == selectedRef }.coerceAtLeast(0)
                     logInfo("Kanały w bukiecie „${bouquet.name}”: ${channels.size}.")
                     true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (generation != bouquetLoadGeneration) return false
                     channels = emptyList()
                     status = e.message ?: "Nie udało się pobrać kanałów."
                     false
                 } finally {
-                    busy = false
+                    if (generation == bouquetLoadGeneration) busy = false
                 }
             }
 
@@ -1258,7 +1415,10 @@ fun main() {
                         busy = false
                     }
                     if (result == null) return@launch
+                    bouquetLoadGeneration++
+                    bouquetCounts.clear()
                     catalog = result
+                    refreshVisibleMembers()
                     pluginStatus = if (result.usesPlugin) "jest — połączono przez EPG Scan" else "brak — połączono przez OpenWebif"
                     logInfo("Połączono przez ${if (result.usesPlugin) "EPG Scan" else "OpenWebif"}; bukiety: ${result.bouquets.size}.")
                     val visible = visibleBouquets()
@@ -1603,6 +1763,7 @@ fun main() {
             }
 
             fun openChannelList() {
+                historySection = null
                 if (selectedBouquet == null) {
                     status = "Połącz się z dekoderem: Menu → Ustawienia → Dekoder Enigma2."
                     return
@@ -1648,15 +1809,20 @@ fun main() {
                 quickPick = QuickPick("Obraz w obrazie", options.map { it.first }, 0, onBack = onBack) { options[it].second() }
             }
 
-            fun openRecordingsList(local: Boolean = false, select: String? = null) {
+            fun openRecordingsList(local: Boolean = false, select: String? = null, fromHistory: Boolean = false) {
+                historySection = if (fromHistory) {
+                    if (local) LOCAL_REC_BOUQUET else REC_BOUQUET
+                } else null
+                val requestedSection = historySection
                 scope.launch {
-                    if (local) loadLocalRecordings(select)
+                    val loaded = if (local) loadLocalRecordings(select)
                     else if (selectedBouquet?.ref != REC_BOUQUET || channels.isEmpty()) loadRecordings(recDir)
                     else {
                         val playingRef = playingRecording?.let { REC_PREFIX + it.path }
                         channelListSelected = channels.indexOfFirst { it.ref == playingRef }.coerceAtLeast(0)
+                        true
                     }
-                    showChannelList = true
+                    if (loaded && historySection == requestedSection) showChannelList = true
                 }
             }
 
@@ -1676,6 +1842,7 @@ fun main() {
                     if (recording.isDir) openRecordingDir(recording)
                     else {
                         showChannelList = false
+                        historySection = null
                         playRecording(recording)
                     }
                 } else {
@@ -1967,6 +2134,10 @@ fun main() {
                         wasDown = true
                         continue
                     }
+                    if (scrambledRef == playingChannel?.let { serviceKey(it.ref) } && scrambledRef != null) {
+                        watch.reset(now)
+                        continue
+                    }
                     if (wasDown) {
                         wasDown = false
                         watch.reset(now)
@@ -1986,8 +2157,53 @@ fun main() {
                     }
                     val wait = restartBackoff.nextDelay()
                     delay(wait)
+                    if (scrambledRef != null && scrambledRef == playingChannel?.let { serviceKey(it.ref) }) {
+                        watch.reset(monotonicMs())
+                        continue
+                    }
                     reopenPlayback("obraz stoi — ponowne otwarcie strumienia (próba ${restartBackoff.streak})")
                     watch.reset(monotonicMs())
+                }
+            }
+            LaunchedEffect(playingChannel?.ref, playingRecording?.path) {
+                val ref = playingChannel?.ref
+                scrambledRef = null
+                if (ref == null || playingRecording != null) return@LaunchedEffect
+                var source: TsStreamFixer? = null
+                var tracker = ScrambleTracker()
+                while (true) {
+                    delay(4_000)
+                    val current = timeshift?.fixer ?: streamTap?.activeFixer
+                    if (current !== source) {
+                        source = current
+                        tracker = ScrambleTracker()
+                        scrambledRef = null
+                        current?.takeScramble()
+                        continue
+                    }
+                    val (packets, scrambled) = current?.takeScramble() ?: continue
+                    val wasScrambled = tracker.scrambled
+                    val isScrambled = tracker.check(packets, scrambled)
+                    scrambledRef = if (isScrambled) serviceKey(ref) else null
+                    if (isScrambled != wasScrambled) {
+                        status = if (isScrambled) "Dekoder nie rozkodowuje kanału ${playingChannel?.name}."
+                        else "Dekoder ponownie rozkodowuje kanał ${playingChannel?.name}."
+                        AppLog.i(status)
+                    }
+                }
+            }
+            LaunchedEffect(playingChannel?.ref, playingRecording?.path) {
+                val ref = playingChannel?.ref
+                playbackIssueRef = null
+                if (ref == null || playingRecording != null) return@LaunchedEffect
+                val tracker = PlaybackIssueTracker()
+                tracker.reset(monotonicMs())
+                while (true) {
+                    delay(1_000)
+                    val player = vlcSession
+                    val stalled = tracker.check(monotonicMs(), player, player?.frames?.count?.get() ?: 0L,
+                        decoderDown || player?.isPaused == true || tsPendingTarget != null)
+                    playbackIssueRef = if (stalled || scrambledRef == serviceKey(ref)) serviceKey(ref) else null
                 }
             }
             LaunchedEffect(decoderDown) {
@@ -2522,6 +2738,69 @@ fun main() {
                 quickPick = epgConfirmation(title, body, label, config.confirmDialogSec, epgScale, back, action)
             }
 
+            fun saveBlockedChannels(entries: List<HistoryEntry>): Boolean {
+                val updated = config.copy(blockedChannels = ChannelHistory.encode(entries))
+                return try {
+                    updated.save()
+                    config = updated
+                    true
+                } catch (e: Exception) {
+                    status = "Nie udało się zapisać blokad kanałów: ${e.message ?: "błąd zapisu"}."
+                    false
+                }
+            }
+
+            fun unblockChannel(channel: Channel) {
+                val key = serviceKey(channel.ref)
+                if (!saveBlockedChannels(ChannelHistory.parse(config.blockedChannels).filterNot { serviceKey(it.ref) == key })) return
+                if (blockedTrial == key) blockedTrial = null
+                status = "Odblokowano kanał ${channel.name}."
+            }
+
+            fun blockCurrentChannel(channel: Channel) {
+                val key = serviceKey(channel.ref)
+                if (playingChannel?.let { serviceKey(it.ref) } != key || playbackIssueRef != key) {
+                    status = "Nie można zablokować kanału: problem nie jest już aktywny."
+                    return
+                }
+                val members = visibleMembers
+                if (members == null) {
+                    status = "Nie można sprawdzić widocznych kanałów. Nie zmieniono blokady."
+                    return
+                }
+                val fallback = blockedFallback(previousChannel, ChannelHistory.parse(config.history), blockedKeys(), channel.ref, members)
+                if (fallback == null) {
+                    status = "Brak innego niezablokowanego kanału. Nie zmieniono blokady."
+                    return
+                }
+                val bouquetRef = visibleMemberBouquets[serviceKey(fallback.ref)]
+                val bouquet = visibleBouquets().firstOrNull { it.ref == bouquetRef }
+                if (bouquet == null) {
+                    status = "Nie można odnaleźć bukietu kanału zastępczego. Nie zmieniono blokady."
+                    return
+                }
+                val entry = HistoryEntry(channel.ref, channel.name, playBouquetRef.orEmpty())
+                val generation = playbackRequestGeneration
+                scope.launch {
+                    if (selectedBouquet?.ref != bouquet.ref && !loadBouquetChannels(bouquet)) return@launch
+                    if (generation != playbackRequestGeneration || playingChannel?.let { serviceKey(it.ref) } != key ||
+                        playbackIssueRef != key || bouquet.ref in config.hiddenBouquets
+                    ) return@launch
+                    val target = channels.firstOrNull { serviceKey(it.ref) == serviceKey(fallback.ref) }
+                    if (target == null) {
+                        status = "Kanał zastępczy nie jest już dostępny. Nie zmieniono blokady."
+                        return@launch
+                    }
+                    startChannel(target) {
+                        if (!saveBlockedChannels(
+                            listOf(entry) + ChannelHistory.parse(config.blockedChannels).filterNot { serviceKey(it.ref) == key },
+                        )) return@startChannel
+                        dropOrphanBuffers()
+                        status = "Zablokowano kanał ${channel.name}."
+                    }
+                }
+            }
+
             fun showEvent(
                 event: EpgEvent,
                 channel: Channel,
@@ -2531,6 +2810,7 @@ fun main() {
                 includeChannelEpg: Boolean = false,
                 onPlay: (() -> Unit)? = null,
                 playbackActions: Boolean = false,
+                selectedAction: String? = null,
             ) {
                 scope.launch {
                     val now = Instant.now().epochSecond
@@ -2542,6 +2822,15 @@ fun main() {
                             onPlay = onPlay, playbackActions = playbackActions)
                     }
                     val actions = buildList<Pair<String, () -> Unit>> {
+                        if (isBlocked(channel.ref)) add("Odblokuj kanał" to {
+                            unblockChannel(channel)
+                            onBack?.invoke()
+                        })
+                        else if (isCurrent && playbackIssueRef == serviceKey(channel.ref)) add("Zablokuj kanał" to {
+                            confirmEpgAction("Zablokować kanał?", channel.name, "Zablokuj", reopen) {
+                                blockCurrentChannel(channel)
+                            }
+                        })
                         if (!isCurrent) add(
                             "Przełącz na kanał" to {
                                 confirmEpgAction("Przełączyć kanał?", channel.name, "Przełącz", reopen) {
@@ -2552,15 +2841,20 @@ fun main() {
                         )
                         epgRepo.eitAlternative(channel.ref, event, now)?.let { alternative ->
                             add("EPG EIT" to {
+                                val returnToEit = {
+                                    showEvent(event, channel, onBack, extraActions, includeChannelEpg = includeChannelEpg,
+                                        onPlay = onPlay, playbackActions = playbackActions, selectedAction = "EPG EIT")
+                                }
                                 quickPick = QuickPick(
                                     title = "${channel.name} — ${alternative.title}",
                                     options = listOf("Zamknij"),
                                     selected = 0,
                                     body = listOf(EpgTime.dayAndRange(alternative.begin, alternative.end), epgDescription(alternative))
                                         .filter { it.isNotBlank() }.joinToString("\n\n"),
-                                    onBack = reopen,
+                                    onBack = returnToEit,
                                     fontScale = epgScale,
-                                ) { reopen() }
+                                    eventScroll = ScrollState(0),
+                                ) { returnToEit() }
                             })
                         }
                         if (event.end > now) add("Nagraj na dekoderze" to { recordEvent(event, channel, reopen) })
@@ -2606,11 +2900,12 @@ fun main() {
                     quickPick = QuickPick(
                         title = "${channel.name} — ${event.title}",
                         options = actions.map { it.first },
-                        selected = 0,
+                        selected = actions.indexOfFirst { it.first == selectedAction }.coerceAtLeast(0),
                         body = listOf(header, epgDescription(event)).filter { it.isNotBlank() }.joinToString("\n\n"),
                         onBack = onBack,
                         fontScale = epgScale,
                         wrapOptions = true,
+                        eventScroll = ScrollState(0),
                     ) { actions[it].second() }
                 }
             }
@@ -2622,11 +2917,15 @@ fun main() {
                     return
                 }
                 scope.launch {
-                    val events = loadEpg(channel) ?: return@launch
+                    val events = loadEpg(channel)
                     val now = Instant.now().epochSecond
-                    val event = events.firstOrNull { it.begin <= now && it.end > now } ?: events.firstOrNull { it.end > now }
-                    if (event == null) status = "Brak EPG dla kanału ${channel.name}."
-                    else showEvent(event, channel, null, playbackActions = true)
+                    val event = events?.firstOrNull { it.begin <= now && it.end > now } ?: events?.firstOrNull { it.end > now }
+                    if (event == null && playbackIssueRef == serviceKey(channel.ref)) {
+                        quickPick = QuickPick("Brak obrazu: ${channel.name}", listOf("Zablokuj kanał", "Anuluj"), 1) {
+                            if (it == 0) blockCurrentChannel(channel)
+                        }
+                    } else if (event == null && events != null) status = "Brak EPG dla kanału ${channel.name}."
+                    else if (event != null) showEvent(event, channel, null, playbackActions = true)
                 }
             }
 
@@ -2645,12 +2944,20 @@ fun main() {
                     val bouquet = bouquets[index]
                     val current = config
                     scope.launch {
-                        val list = if (bouquet.ref == selectedBouquet?.ref && channels.isNotEmpty()) channels
+                        val raw = if (bouquet.ref == selectedBouquet?.ref && channels.isNotEmpty()) channels
                         else withContext(Dispatchers.IO) {
                             runCatching { DecoderClient(current).loadChannels(bouquet, currentCatalog.usesPlugin) }.getOrNull()
                         }
-                        if (list.isNullOrEmpty()) {
+                        if (raw.isNullOrEmpty()) {
                             status = "Brak kanałów w bukiecie „${bouquet.name}”."
+                            return@launch
+                        }
+                        val list = try {
+                            numberedChannels(raw, bouquet, current, currentCatalog)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            status = "Nie udało się ustalić numeracji kanałów: ${e.message}"
                             return@launch
                         }
                         quickPick = QuickPick(
@@ -2775,12 +3082,20 @@ fun main() {
                 }
                 val current = config
                 scope.launch {
-                    val list = if (target.ref == selectedBouquet?.ref && channels.isNotEmpty()) channels
+                    val raw = if (target.ref == selectedBouquet?.ref && channels.isNotEmpty()) channels
                     else withContext(Dispatchers.IO) {
                         runCatching { DecoderClient(current).loadChannels(target, currentCatalog.usesPlugin) }.getOrNull()
                     }.orEmpty()
-                    if (list.isEmpty()) {
+                    if (raw.isEmpty()) {
                         status = "Brak kanałów w bukiecie „${target.name}”."
+                        return@launch
+                    }
+                    val list = try {
+                        numberedChannels(raw, target, current, currentCatalog)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        status = "Nie udało się ustalić numeracji kanałów: ${e.message}"
                         return@launch
                     }
                     if (list.any { epgRepo.cached(it.ref) == null }) status = "Multi EPG: wczytywanie ${list.size} kanałów…"
@@ -3138,6 +3453,7 @@ fun main() {
                         EventQueue.invokeLater {
                             val key = serviceKey(channel.ref)
                             if (activeRecordings[key]?.dir == result.dir) activeRecordings = activeRecordings - key
+                            dropOrphanBuffers()
                             if (result.files == 0 && result.failedPaths.isEmpty()) runCatching { result.dir.deleteRecursively() }
                             status = if (infoError != null) "✗ Nie zapisano informacji o nagraniu: ${infoError.message}"
                             else if (result.failedPaths.isNotEmpty()) "✗ Nie przeniesiono ${result.failedPaths.size} części nagrania; zachowano je w ${ts.buffer.dir.path}."
@@ -3157,6 +3473,7 @@ fun main() {
                     }
                     } finally {
                         recordingStarts--
+                        dropOrphanBuffers()
                     }
                 }
             }
@@ -3331,6 +3648,10 @@ fun main() {
             // ---------- Historia, bukiety, nagrania, log — akcje klawiszy i menu ----------
 
             fun startBackgroundChannel(channel: Channel, record: Boolean, event: NowEvent?) {
+                if (isBlocked(channel.ref)) {
+                    status = "Kanał ${channel.name} jest zablokowany."
+                    return
+                }
                 val key = serviceKey(channel.ref)
                 if (config.tsMin <= 0 || config.bgCount <= 0) {
                     status = "Włącz timeshift i bufory poprzednich kanałów w ustawieniach."
@@ -3401,7 +3722,11 @@ fun main() {
                     }
                     val buffer = background?.session ?: mainBuffer
                     val isCurrentChannel = playingRecording == null && playingChannel?.let { serviceKey(it.ref) == key } == true
-                    val extraActions = (if (buffer == null) {
+                    val extraActions = (if (isBlocked(channel.ref)) listOf("Odblokuj kanał" to {
+                        unblockChannel(channel)
+                        onBack?.invoke()
+                        Unit
+                    }) else emptyList()) + (if (buffer == null) {
                         if (isCurrentChannel) emptyList() else listOf(
                             "Włącz bufor" to { startBackgroundChannel(channel, false, null) },
                             "Nagraj kanał" to {
@@ -3455,7 +3780,7 @@ fun main() {
                         },
                     )
                     if (event != null) {
-                        showEvent(event, channel, onBack, extraActions, isStillRelevant, includeChannelEpg = true, onPlay = onPlay)
+                        showEvent(event, channel, onBack, extraActions.filterNot { it.first == "Odblokuj kanał" }, isStillRelevant, includeChannelEpg = true, onPlay = onPlay)
                     } else if (extraActions.isNotEmpty()) {
                         quickPick = QuickPick(
                             title = channel.name,
@@ -3470,33 +3795,95 @@ fun main() {
                 }
             }
 
+            lateinit var openHistorySection: (String) -> Unit
             /** Okno „Historia”: ostatnio oglądane kanały ze wszystkich bukietów; wybór przełącza też bukiet. */
             fun openHistory(selectedRef: String? = null) {
+                historySection = HistorySections.HISTORY
+                showChannelList = false
+                bouquetLoadGeneration++
+                busy = false
                 val buffered = bufferedChannelKeys()
                 val pip = pipChannelNumbers()
-                var entries = ChannelHistory.ordered(ChannelHistory.parse(config.history), buffered, pip.keys)
+                fun historyEntries(): List<HistoryEntry> {
+                    val members = visibleMembers
+                    val keep = pipChannelNumbers().keys + listOfNotNull(playingChannel?.let { serviceKey(it.ref) })
+                    val saved = ChannelHistory.parse(config.history).take(config.historyLimit).filter {
+                        members == null || serviceKey(it.ref) in members || serviceKey(it.ref) in keep
+                    }
+                    return if (config.historyOrder == "current") {
+                        ChannelHistory.orderedAroundCurrent(saved, playingChannel?.ref, pipChannelNumbers())
+                    } else ChannelHistory.ordered(saved, bufferedChannelKeys(), pipChannelNumbers().keys)
+                }
+                var entries = historyEntries()
                 if (entries.isEmpty()) {
-                    status = "Historia kanałów jest pusta."
+                    quickPick = QuickPick(
+                        title = "Historia kanałów",
+                        options = listOf("Historia kanałów jest pusta."),
+                        selected = 0,
+                        tag = "history-empty",
+                        onBack = { historySection = null },
+                        onHorizontal = { direction ->
+                            openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, HistorySections.HISTORY, direction))
+                        },
+                    ) {}
                     return
                 }
                 val bouquetNames = catalog?.bouquets.orEmpty().associate { it.ref to it.name }
                 val current = playingChannel?.let { serviceKey(it.ref) }
                 val historyTag = "history-${java.util.UUID.randomUUID()}"
+                var numbers = emptyMap<Pair<String, String>, Int>()
+                fun historyLabel(entry: HistoryEntry): String {
+                    val number = numbers[entry.bouquet to serviceKey(entry.ref)]?.takeIf { it > 0 }
+                    val name = if (isBlocked(entry.ref)) "⛔ ${entry.name}" else entry.name
+                    return if (number == null) name else "$number  $name"
+                }
                 fun playHistory(entry: HistoryEntry) {
-                    val bouquet = catalog?.bouquets?.firstOrNull { it.ref == entry.bouquet }
+                    if (isBlocked(entry.ref)) {
+                        status = "Kanał ${entry.name} jest zablokowany."
+                        return
+                    }
+                    val currentCatalog = catalog ?: run {
+                        status = "Najpierw połącz się z dekoderem."
+                        return
+                    }
+                    val currentConfig = config
+                    val generation = ++playbackRequestGeneration
+                    val candidates = visibleBouquets().sortedBy { it.ref != entry.bouquet }
                     scope.launch {
-                        if (bouquet != null && selectedBouquet?.ref != bouquet.ref && !loadBouquetChannels(bouquet)) return@launch
-                        val channel = channels.firstOrNull { serviceKey(it.ref) == serviceKey(entry.ref) }
-                            ?: Channel(0, entry.name, entry.ref)
-                        selectChannel(channel)
+                        try {
+                            val key = serviceKey(entry.ref)
+                            for (bouquet in candidates) {
+                                val list = if (bouquet.ref == selectedBouquet?.ref) channels else withContext(Dispatchers.IO) {
+                                    DecoderClient(currentConfig).loadChannels(bouquet, currentCatalog.usesPlugin)
+                                }
+                                if (generation != playbackRequestGeneration || catalog !== currentCatalog ||
+                                    config.hiddenBouquets != currentConfig.hiddenBouquets) return@launch
+                                val channel = list.firstOrNull { serviceKey(it.ref) == key } ?: continue
+                                if (selectedBouquet?.ref != bouquet.ref && !loadBouquetChannels(bouquet)) return@launch
+                                if (generation != playbackRequestGeneration) return@launch
+                                selectChannel(channels.firstOrNull { serviceKey(it.ref) == key } ?: channel)
+                                return@launch
+                            }
+                            status = "Kanału ${entry.name} nie ma w widocznych bukietach."
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (generation == playbackRequestGeneration) {
+                                status = "Nie udało się odnaleźć kanału ${entry.name}: ${e.message ?: "błąd połączenia"}."
+                            }
+                        }
                     }
                 }
                 quickPick = QuickPick(
                     title = "Historia kanałów",
-                    options = entries.map { it.name },
-                    selected = entries.indexOfFirst { serviceKey(it.ref) == selectedRef?.let(::serviceKey) }
-                        .coerceAtLeast(0),
+                    options = entries.map(::historyLabel),
+                    selected = ChannelHistory.selectedIndex(entries, selectedRef, playingChannel?.ref),
                     tag = historyTag,
+                    carousel = true,
+                    onBack = { historySection = null },
+                    onHorizontal = { direction ->
+                        openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, HistorySections.HISTORY, direction))
+                    },
                     translucentBackground = true,
                     iconChannels = entries.map { Channel(0, it.name, it.ref) },
                     iconStyle = piconStyle(config),
@@ -3516,6 +3903,7 @@ fun main() {
                                 quickPick?.tag == historyTag && quickPick?.selected == index
                             }
                         }
+
                     },
                     subtitles = entries.map { entry ->
                         listOfNotNull(
@@ -3536,20 +3924,57 @@ fun main() {
                     quickPick = updateHistoryProgrammes(quickPick, historyTag, entries.map { byKey[serviceKey(it.ref)] })
                 }
                 scope.launch {
+                    val currentCatalog = catalog ?: return@launch
+                    val currentConfig = config
+                    try {
+                        val step = numberingStep(currentConfig, currentCatalog)
+                        val ordered = BouquetOrder.arrange(currentCatalog.bouquets, currentConfig.bouquetOrder)
+                        val wanted = entries.map { it.bouquet }.distinct().mapNotNull { ref -> ordered.firstOrNull { it.ref == ref } }
+                        val fetched = withContext(Dispatchers.IO) {
+                            kotlinx.coroutines.coroutineScope {
+                                val limit = Semaphore(4)
+                                wanted.map { bouquet ->
+                                    async {
+                                        limit.withPermit {
+                                            val list = DecoderClient(currentConfig).loadChannels(bouquet, currentCatalog.usesPlugin)
+                                            bouquet.ref to ChannelNumbering.apply(list, ordered.indexOf(bouquet), step)
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                        if (catalog !== currentCatalog || quickPick?.tag != historyTag ||
+                            config.hiddenBouquets != currentConfig.hiddenBouquets ||
+                            config.channelNumbering != currentConfig.channelNumbering || config.bouquetOrder != currentConfig.bouquetOrder
+                        ) return@launch
+                        numbers = fetched.flatMap { (bouquet, list) ->
+                            list.map { (bouquet to serviceKey(it.ref)) to it.number }
+                        }.toMap()
+                        quickPick = quickPick?.takeIf { it.tag == historyTag }?.copy(options = entries.map(::historyLabel))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logInfo("Historia: nie udało się odczytać numerów kanałów: ${e.message}")
+                    }
+                }
+                scope.launch {
                     while (quickPick?.tag == historyTag) {
                         delay(500)
                         val pick = quickPick?.takeIf { it.tag == historyTag } ?: break
                         val liveBuffered = bufferedChannelKeys()
                         val livePip = pipChannelNumbers()
-                        val liveEntries = ChannelHistory.ordered(ChannelHistory.parse(config.history), liveBuffered, livePip.keys)
-                        if (liveEntries.isEmpty()) break
+                        val liveEntries = historyEntries()
+                        if (liveEntries.isEmpty()) {
+                            openHistory()
+                            break
+                        }
                         val selectedKey = entries.getOrNull(pick.selected)?.let { serviceKey(it.ref) }
                         val details = entries.mapIndexed { index, entry ->
                             serviceKey(entry.ref) to pick.details.getOrNull(index)
                         }.toMap()
                         val liveCurrent = playingChannel?.let { serviceKey(it.ref) }
                         val updated = pick.copy(
-                            options = liveEntries.map { it.name },
+                            options = liveEntries.map(::historyLabel),
                             selected = liveEntries.indexOfFirst { serviceKey(it.ref) == selectedKey }
                                 .takeIf { it >= 0 } ?: pick.selected.coerceIn(liveEntries.indices),
                             iconChannels = liveEntries.map { Channel(0, it.name, it.ref) },
@@ -3568,6 +3993,20 @@ fun main() {
                         entries = liveEntries
                         if (updated != pick) quickPick = updated
                     }
+                }
+            }
+
+            openHistorySection = { ref ->
+                when (ref) {
+                    REC_BOUQUET -> {
+                        quickPick = null
+                        openRecordingsList(fromHistory = true)
+                    }
+                    LOCAL_REC_BOUQUET -> {
+                        quickPick = null
+                        openRecordingsList(local = true, fromHistory = true)
+                    }
+                    else -> openHistory()
                 }
             }
 
@@ -3664,6 +4103,29 @@ fun main() {
                     DesktopMenuItem.STOP_RECORDING -> openStopRecording()
                     DesktopMenuItem.AUDIO_DELAY -> showAudioDelay()
                     DesktopMenuItem.HISTORY -> openHistory()
+                    DesktopMenuItem.BLOCKED_CHANNELS -> {
+                        val entries = ChannelHistory.parse(config.blockedChannels)
+                        if (entries.isEmpty()) {
+                            status = "Lista zablokowanych kanałów jest pusta."
+                        } else {
+                            val tag = "blocked-${java.util.UUID.randomUUID()}"
+                            quickPick = QuickPick(
+                                title = "Zablokowane kanały",
+                                options = entries.map { it.name },
+                                selected = 0,
+                                tag = tag,
+                                body = "OK — spróbuj odtworzyć • Przytrzymaj OK — EPG i odblokowanie",
+                                onLongSelect = { index ->
+                                    val entry = entries[index]
+                                    showListChannelEvent(Channel(0, entry.name, entry.ref), onBack = { runMenuItem(DesktopMenuItem.BLOCKED_CHANNELS) },
+                                        isStillRelevant = { quickPick?.tag == tag })
+                                },
+                            ) { index ->
+                                val entry = entries[index]
+                                startChannel(Channel(0, entry.name, entry.ref), tryBlocked = true)
+                            }
+                        }
+                    }
                     DesktopMenuItem.LOCAL_RECORDINGS -> openRecordingsList(local = true)
                     DesktopMenuItem.STATS -> saveConfig(config.copy(showStats = !config.showStats))
                     DesktopMenuItem.SEND_LOG -> sendLogNow()
@@ -4492,6 +4954,42 @@ fun main() {
                         editNumber("Czas okien informacyjnych (s)", config.infoDialogSec, 1..600) { config.copy(infoDialogSec = it) }
                     },
                     SettingItem.Header("Harmonogram"),
+                    SettingItem.Action("Historia: liczba kanałów", config.historyLimit.toString()) {
+                        val limits = ChannelHistory.LIMITS
+                        choose("Historia: liczba kanałów", limits.map(Int::toString), limits.indexOf(config.historyLimit)) {
+                            val limit = limits[it]
+                            saveConfig(config.copy(historyLimit = limit, history = ChannelHistory.encode(ChannelHistory.parse(config.history).take(limit))))
+                        }
+                    },
+                    SettingItem.Action("Historia: kolejność", if (config.historyOrder == "current") "jak w Androidzie" else "bufory, PiP, pozostałe") {
+                        choose("Historia: kolejność", listOf("Bufory, PiP, pozostałe", "Jak w Androidzie"), if (config.historyOrder == "current") 1 else 0) {
+                            saveConfig(config.copy(historyOrder = if (it == 1) "current" else "buffers"))
+                        }
+                    },
+                    SettingItem.Action("Historia: sekcje", "kolejność i widoczność") {
+                        val sections = HistorySections.ordered(config.historySectionsOrder)
+                        choose("Sekcje historii", sections.map { ref ->
+                            "${HistorySections.label(ref)} — ${if (ref in config.historySectionsHidden) "ukryta" else "widoczna"}"
+                        }, 0) { selected ->
+                            val ref = sections[selected]
+                            val hidden = ref in config.historySectionsHidden
+                            val choices = (if (ref == HistorySections.HISTORY) emptyList() else listOf(if (hidden) "Pokaż" else "Ukryj")) +
+                                listOf("Przesuń wyżej", "Przesuń niżej")
+                            choose(HistorySections.label(ref), choices, 0) { action ->
+                                val moveAction = if (ref == HistorySections.HISTORY) action + 1 else action
+                                when (moveAction) {
+                                    0 -> saveConfig(config.copy(historySectionsHidden =
+                                        if (hidden) config.historySectionsHidden - ref else config.historySectionsHidden + ref))
+                                    1, 2 -> {
+                                        val reordered = sections.toMutableList()
+                                        val destination = (selected + if (moveAction == 1) -1 else 1).coerceIn(sections.indices)
+                                        reordered.add(destination, reordered.removeAt(selected))
+                                        saveConfig(config.copy(historySectionsOrder = reordered))
+                                    }
+                                }
+                            }
+                        }
+                    },
                     SettingItem.Action(
                         "Czyść zrealizowane po",
                         zapHistoryLabel(config.zapHistoryDays) + " • przełączenia wg harmonogramu",
@@ -4653,6 +5151,9 @@ fun main() {
                     SettingItem.Action("Mapowanie OK i strzałek — z paskiem kanału", "gdy widoczny jest pasek kanału") {
                         navigator.push(SettingsScreen.NAV_BANNER, settingsItems(SettingsScreen.NAV_BANNER))
                     },
+                    SettingItem.Action("Sterowanie listą i rolką", "osobne akcje na liście oraz podczas oglądania") {
+                        navigator.push(SettingsScreen.LIST_INPUTS, settingsItems(SettingsScreen.LIST_INPUTS))
+                    },
                     SettingItem.Action("Test pilota", "sprawdź, jakie klawisze odbiera program") {
                         testEvents = emptyList()
                         navigator.push(SettingsScreen.REMOTE_TEST)
@@ -4688,31 +5189,90 @@ fun main() {
                 ) + VirtualRemoteKey.entries.map(::remoteKeyItem)
                 SettingsScreen.NAV_NO_BANNER -> navigationItems(withBanner = false)
                 SettingsScreen.NAV_BANNER -> navigationItems(withBanner = true)
-                SettingsScreen.REMOTE_TEST -> emptyList()
-                SettingsScreen.BOUQUETS -> listOf<SettingItem>(SettingItem.Header("Bukiety widoczne na liście kanałów")) +
-                    catalog?.bouquets.orEmpty().map { bouquet ->
-                        SettingItem.Toggle(bouquet.name, bouquet.ref !in config.hiddenBouquets) { visible ->
-                            val hidden = if (visible) config.hiddenBouquets - bouquet.ref else config.hiddenBouquets + bouquet.ref
-                            if (catalog?.bouquets.orEmpty().all { it.ref in hidden }) {
-                                status = "Co najmniej jeden bukiet musi być widoczny."
-                            } else {
-                                saveConfig(config.copy(hiddenBouquets = hidden))
+                SettingsScreen.LIST_INPUTS -> {
+                    val mapping = ListInputMap.parse(config.listInputMap)
+                    val playbackActions = NavAction.entries
+                    val listActions = ListInputAction.entries
+                    fun listWheel(up: Boolean): SettingItem {
+                        val name = if (up) "Rolka w górę — lista" else "Rolka w dół — lista"
+                        val current = if (up) config.listWheelUp else config.listWheelDown
+                        return SettingItem.Action(name, listActions.first { it.name == current }.label) {
+                            choose(name, listActions.map { it.label }, listActions.indexOfFirst { it.name == current }.coerceAtLeast(0)) {
+                                val action = listActions[it].name
+                                saveConfig(if (up) config.copy(listWheelUp = action) else config.copy(listWheelDown = action))
                             }
                         }
-                    } + SettingItem.Toggle("Nagrania (z dysku dekodera)", REC_BOUQUET !in config.hiddenBouquets) { visible ->
-                        saveConfig(
-                            config.copy(
-                                hiddenBouquets = if (visible) config.hiddenBouquets - REC_BOUQUET else config.hiddenBouquets + REC_BOUQUET,
-                            ),
-                        )
-                    } + SettingItem.Toggle("Nagrania lokalne (z timeshiftu)", LOCAL_REC_BOUQUET !in config.hiddenBouquets) { visible ->
-                        saveConfig(
-                            config.copy(
-                                hiddenBouquets = if (visible) config.hiddenBouquets - LOCAL_REC_BOUQUET
-                                else config.hiddenBouquets + LOCAL_REC_BOUQUET,
-                            ),
-                        )
                     }
+                    fun playbackWheel(up: Boolean): SettingItem {
+                        val name = if (up) "Rolka w górę — oglądanie" else "Rolka w dół — oglądanie"
+                        val current = if (up) config.playbackWheelUp else config.playbackWheelDown
+                        return SettingItem.Action(name, playbackActions.first { it.name == current }.label) {
+                            choose(name, playbackActions.map { it.label }, playbackActions.indexOfFirst { it.name == current }.coerceAtLeast(0)) {
+                                val action = playbackActions[it].name
+                                saveConfig(if (up) config.copy(playbackWheelUp = action) else config.copy(playbackWheelDown = action))
+                            }
+                        }
+                    }
+                    listOf(
+                        listWheel(true), listWheel(false), playbackWheel(true), playbackWheel(false),
+                        SettingItem.Header("Akcje przycisków na liście; OK, Wstecz, Home i cyfry są stałe."),
+                    ) + VirtualRemoteKey.entries.filterNot { it in ListInputMap.fixed }.map { key ->
+                        SettingItem.Action(key.label, mapping[key]?.label ?: "domyślnie") {
+                            val actions = listOf("Domyślna") + listActions.map { it.label }
+                            choose(key.label, actions, mapping[key]?.let { listActions.indexOf(it) + 1 } ?: 0) { choice ->
+                                val updated = ListInputMap.parse(config.listInputMap).toMutableMap()
+                                if (choice == 0) updated.remove(key) else updated[key] = listActions[choice - 1]
+                                saveConfig(config.copy(listInputMap = ListInputMap.encode(updated)))
+                            }
+                        }
+                    }
+                }
+                SettingsScreen.REMOTE_TEST -> emptyList()
+                SettingsScreen.BOUQUETS -> {
+                    val television = catalog?.bouquets.orEmpty()
+                    val all = BouquetOrder.arrange(television + RECORDINGS_BOUQUET + LOCAL_RECORDINGS_BOUQUET, config.bouquetOrder)
+                    val modes = ChannelNumbering.modes
+                    val labels = listOf("Z dekodera", "Auto (100/1000)", "100", "1000")
+                    listOf<SettingItem>(
+                        SettingItem.Action("Numeracja kanałów", labels[modes.indexOf(config.channelNumbering).coerceAtLeast(0)]) {
+                            choose("Numeracja kanałów", labels, modes.indexOf(config.channelNumbering).coerceAtLeast(0)) { choice ->
+                                saveConfig(config.copy(channelNumbering = modes[choice]))
+                                selectedBouquet?.takeUnless { isRecordingsBouquet(it.ref) }?.let { bouquet ->
+                                    scope.launch { loadBouquetChannels(bouquet) }
+                                }
+                            }
+                        },
+                        SettingItem.Header("OK — pokaż, ukryj lub zmień kolejność."),
+                    ) +
+                        all.mapIndexed { index, bouquet ->
+                            val hidden = bouquet.ref in config.hiddenBouquets
+                            SettingItem.Action("${index + 1}. ${bouquet.name}", if (hidden) "ukryty" else "widoczny") {
+                                choose(bouquet.name, listOf(if (hidden) "Pokaż" else "Ukryj", "Przesuń wyżej", "Przesuń niżej"), 0) { choice ->
+                                    when (choice) {
+                                        0 -> {
+                                            val next = if (hidden) config.hiddenBouquets - bouquet.ref else config.hiddenBouquets + bouquet.ref
+                                            if (bouquet in television && television.isNotEmpty() && television.all { it.ref in next }) {
+                                                status = "Co najmniej jeden bukiet kanałów musi być widoczny."
+                                            } else {
+                                                saveConfig(config.copy(hiddenBouquets = next))
+                                                if (playBouquetRef in next) playList = listOfNotNull(playingChannel)
+                                                refreshVisibleMembers()
+                                                val current = selectedBouquet?.takeIf { it.ref !in next }
+                                                    ?: visibleBouquets().firstOrNull()
+                                                current?.let { scope.launch { loadBouquetChannels(it) } }
+                                            }
+                                        }
+                                        1, 2 -> {
+                                            saveConfig(config.copy(bouquetOrder = BouquetOrder.move(all, bouquet.ref, if (choice == 1) -1 else 1)))
+                                            selectedBouquet?.takeUnless { isRecordingsBouquet(it.ref) }?.let { current ->
+                                                scope.launch { loadBouquetChannels(current) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
                 SettingsScreen.MENU_ITEMS -> {
                     val order = DesktopMenuItem.inOrder(config.menuOrder)
                     listOf<SettingItem>(SettingItem.Header("OK — ukryj / pokaż, przesuń. Ustawienia i Wyłącz są zawsze na końcu.")) +
@@ -4875,18 +5435,64 @@ fun main() {
             // ---------- Numer kanału z cyfr pilota ----------
             var numberBuffer by remember { mutableStateOf("") }
             var numberJob by remember { mutableStateOf<Job?>(null) }
+            var numberLookupGeneration by remember { mutableIntStateOf(0) }
             fun commitNumber() {
                 numberJob?.cancel()
                 numberJob = null
                 val number = numberBuffer.toIntOrNull()
                 numberBuffer = ""
                 if (number == null) return
-                val list = playList.ifEmpty { channels.filterNot { it.ref.startsWith(REC_PREFIX) } }
-                val target = list.firstOrNull { it.number == number }
-                if (target != null) selectChannel(target) else status = "Brak kanału o numerze $number w bieżącym bukiecie."
+                val currentCatalog = catalog
+                if (currentCatalog == null) {
+                    status = "Najpierw połącz się z dekoderem."
+                    return
+                }
+                val generation = ++numberLookupGeneration
+                val playbackGeneration = playbackRequestGeneration
+                val startingBouquet = selectedBouquet?.ref
+                scope.launch {
+                    val current = config
+                    try {
+                        val ordered = BouquetOrder.arrange(currentCatalog.bouquets, current.bouquetOrder)
+                        val step = numberingStep(current, currentCatalog)
+                        val position = ChannelNumbering.target(number, step)
+                        val candidates = if (step == 0) {
+                            ordered.filterNot { it.ref in current.hiddenBouquets }.sortedBy { it.ref != selectedBouquet?.ref }
+                        } else listOfNotNull(position?.let { ordered.getOrNull(it.first) }).filterNot { it.ref in current.hiddenBouquets }
+                        for (bouquet in candidates) {
+                            val raw = withContext(Dispatchers.IO) { DecoderClient(current).loadChannels(bouquet, currentCatalog.usesPlugin) }
+                            val list = ChannelNumbering.apply(raw, ordered.indexOf(bouquet), step)
+                            val target = list.firstOrNull { it.number == number } ?: continue
+                            if (generation != numberLookupGeneration || playbackGeneration != playbackRequestGeneration ||
+                                catalog !== currentCatalog || config.host != current.host || selectedBouquet?.ref != startingBouquet ||
+                                config.hiddenBouquets != current.hiddenBouquets || config.bouquetOrder != current.bouquetOrder ||
+                                config.channelNumbering != current.channelNumbering
+                            ) return@launch
+                            if (isBlocked(target.ref)) {
+                                status = "Kanał ${target.name} jest zablokowany."
+                                return@launch
+                            }
+                            bouquetLoadGeneration++
+                            busy = false
+                            selectedBouquet = bouquet
+                            channels = list
+                            nowEvents = emptyMap()
+                            channelListSelected = list.indexOf(target)
+                            showChannelList = false
+                            selectChannel(target)
+                            return@launch
+                        }
+                        if (generation == numberLookupGeneration && playbackGeneration == playbackRequestGeneration) status = "Brak kanału o numerze $number."
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (generation == numberLookupGeneration && playbackGeneration == playbackRequestGeneration) status = "Nie udało się wyszukać kanału $number: ${e.message ?: "błąd połączenia"}."
+                    }
+                }
             }
             fun digit(value: Int) {
-                if (numberBuffer.length >= 4) numberBuffer = ""
+                numberLookupGeneration++
+                if (numberBuffer.length >= 5) numberBuffer = ""
                 numberBuffer += value.toString()
                 numberJob?.cancel()
                 numberJob = scope.launch {
@@ -4945,18 +5551,21 @@ fun main() {
                 }
             }
 
-            fun handleVirtualKey(key: VirtualRemoteKey, held: Boolean = false): Boolean {
+            lateinit var dispatchListAction: (ListInputAction) -> Boolean
+            fun handleVirtualKey(key: VirtualRemoteKey, held: Boolean = false, skipListMapping: Boolean = false): Boolean {
                 if (showExitConfirmation) {
                     handleExitConfirmation(key)
                     return true
                 }
-                val now = System.currentTimeMillis()
-                if (lastVirtualKey == key && now - lastVirtualKeyAt < 90) {
-                    remoteDiagnostics.log { "key=$key ignored=repeat intervalMs=${now - lastVirtualKeyAt}" }
-                    return true
+                if (!skipListMapping) {
+                    val now = System.currentTimeMillis()
+                    if (lastVirtualKey == key && now - lastVirtualKeyAt < 90) {
+                        remoteDiagnostics.log { "key=$key ignored=repeat intervalMs=${now - lastVirtualKeyAt}" }
+                        return true
+                    }
+                    lastVirtualKey = key
+                    lastVirtualKeyAt = now
                 }
-                lastVirtualKey = key
-                lastVirtualKeyAt = now
                 remoteDiagnostics.log { "key=$key settings=${navigator.screen} channelList=$showChannelList" }
 
                 if (key == VirtualRemoteKey.POWER) {
@@ -4975,7 +5584,18 @@ fun main() {
                     else -> Unit
                 }
                 if (navigator.isVisible) return handleSettingsKey(key)
-                if (numberBuffer.isNotEmpty() && !showMenu && quickPick == null && !showChannelList) {
+                val historyPick = quickPick?.tag?.startsWith("history-") == true
+                val listContext = !showMenu && !pipPicking &&
+                    (historyPick || (quickPick == null && showChannelList && !isRecordingsBouquet(selectedBouquet?.ref)))
+                if (!skipListMapping && listContext) {
+                    ListInputMap.parse(config.listInputMap)[key]?.let { return dispatchListAction(it) }
+                }
+                if (!showMenu && quickPick == null && showChannelList && !isRecordingsBouquet(selectedBouquet?.ref) &&
+                    key in VirtualRemoteKey.DIGIT_0..VirtualRemoteKey.DIGIT_9) {
+                    digit(key.ordinal - VirtualRemoteKey.DIGIT_0.ordinal)
+                    return true
+                }
+                if (numberBuffer.isNotEmpty() && !showMenu && quickPick == null) {
                     when (key) {
                         VirtualRemoteKey.OK -> { commitNumber(); return true }
                         VirtualRemoteKey.BACK -> {
@@ -4993,8 +5613,16 @@ fun main() {
                 }
                 quickPick?.let { pick ->
                     when (key) {
-                        VirtualRemoteKey.UP -> quickPick = pick.copy(selected = (pick.selected - 1).mod(pick.options.size))
-                        VirtualRemoteKey.DOWN -> quickPick = pick.copy(selected = (pick.selected + 1).mod(pick.options.size))
+                        VirtualRemoteKey.UP, VirtualRemoteKey.DOWN -> {
+                            val scroll = pick.eventScroll
+                            if (scroll != null) {
+                                val direction = if (key == VirtualRemoteKey.DOWN) 1 else -1
+                                scope.launch { scroll.animateScrollTo((scroll.value + direction * (scroll.viewportSize * 2 / 3).coerceAtLeast(1)).coerceIn(0, scroll.maxValue)) }
+                            } else {
+                                val direction = if (key == VirtualRemoteKey.DOWN) 1 else -1
+                                quickPick = pick.copy(selected = (pick.selected + direction).mod(pick.options.size))
+                            }
+                        }
                         VirtualRemoteKey.CHANNEL_UP -> quickPick = pick.copy(selected = (pick.selected - 8).coerceAtLeast(0))
                         VirtualRemoteKey.CHANNEL_DOWN -> quickPick = pick.copy(selected = (pick.selected + 8).coerceAtMost(pick.options.lastIndex))
                         VirtualRemoteKey.OK -> {
@@ -5004,6 +5632,8 @@ fun main() {
                         VirtualRemoteKey.LEFT, VirtualRemoteKey.RIGHT -> {
                             val direction = if (key == VirtualRemoteKey.RIGHT) 1 else -1
                             when {
+                                pick.eventScroll != null && pick.wrapOptions && pick.options.isNotEmpty() ->
+                                    quickPick = pick.copy(selected = (pick.selected + direction).mod(pick.options.size))
                                 pick.onHorizontal != null -> pick.onHorizontal.invoke(direction)
                                 direction < 0 -> {
                                     quickPick = null
@@ -5030,16 +5660,30 @@ fun main() {
                     when (key) {
                         VirtualRemoteKey.UP -> if (channels.isNotEmpty()) channelListSelected = (channelListSelected - 1 + channels.size) % channels.size
                         VirtualRemoteKey.DOWN -> if (channels.isNotEmpty()) channelListSelected = (channelListSelected + 1) % channels.size
-                        VirtualRemoteKey.LEFT -> bouquetOffset(bouquets, selectedBouquet, -1)?.let(::selectBouquet)
-                        VirtualRemoteKey.RIGHT -> bouquetOffset(bouquets, selectedBouquet, 1)?.let(::selectBouquet)
+                        VirtualRemoteKey.LEFT, VirtualRemoteKey.RIGHT -> {
+                            val direction = if (key == VirtualRemoteKey.LEFT) -1 else 1
+                            val section = historySection
+                            if (section != null) {
+                                openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, section, direction))
+                            } else bouquetOffset(bouquets, selectedBouquet, direction)?.let(::selectBouquet)
+                        }
                         VirtualRemoteKey.OK -> channels.getOrNull(channelListSelected)?.let(::activateListRow)
                         VirtualRemoteKey.BACK -> if (selectedBouquet?.ref == REC_BOUQUET && recStack.isNotEmpty() && !pipPicking) {
                             openRecordingDir(Recording(REC_UP, ""))
                         } else {
                             pipPicking = false
                             showChannelList = false
+                            historySection = null
+                            bouquetLoadGeneration++
+                            busy = false
                         }
-                        VirtualRemoteKey.HOME -> { pipPicking = false; showChannelList = false }
+                        VirtualRemoteKey.HOME -> {
+                            pipPicking = false
+                            showChannelList = false
+                            historySection = null
+                            bouquetLoadGeneration++
+                            busy = false
+                        }
                         VirtualRemoteKey.INFO, VirtualRemoteKey.GUIDE -> channels.getOrNull(channelListSelected)
                             ?.takeUnless { it.ref.startsWith(REC_PREFIX) || isRecordingsBouquet(selectedBouquet?.ref) }
                             ?.let { showChannelEpg(it) }
@@ -5186,6 +5830,50 @@ fun main() {
                 }
                 return true
             }
+
+            dispatchListAction = { action ->
+                val pick = quickPick?.takeIf { it.tag?.startsWith("history-") == true }
+                val channel = if (pick != null) pick.iconChannels.getOrNull(pick.selected)
+                    else channels.getOrNull(channelListSelected)
+                when (action) {
+                    ListInputAction.NONE -> true
+                    ListInputAction.EVENT -> {
+                        if (pick != null) pick.onLongSelect?.invoke(pick.selected)
+                        else if (channel != null) showListChannelEvent(channel, onBack = null, isStillRelevant = {
+                            showChannelList && quickPick == null && channels.getOrNull(channelListSelected)?.ref == channel.ref
+                        })
+                        true
+                    }
+                    ListInputAction.EPG -> {
+                        if (channel != null) showChannelEpg(channel)
+                        true
+                    }
+                    ListInputAction.PIP -> {
+                        if (channel != null) addPipChannel(channel)
+                        true
+                    }
+                    else -> action.key?.let { handleVirtualKey(it, skipListMapping = true) } ?: false
+                }
+            }
+            fun handleWheel(amount: Float): Boolean =
+                if (!isForegroundApplication() || navigator.isVisible || showMenu ||
+                    showExitConfirmation || captureButton != null || amount == 0f
+                ) false
+                else {
+                    val historyPick = quickPick?.tag?.startsWith("history-") == true
+                    val listContext = !pipPicking &&
+                        (historyPick || (quickPick == null && showChannelList && !isRecordingsBouquet(selectedBouquet?.ref)))
+                    if (listContext) {
+                        val value = if (amount < 0) config.listWheelUp else config.listWheelDown
+                        val action = ListInputAction.entries.first { it.name == value }
+                        if (action == ListInputAction.NONE) false else dispatchListAction(action)
+                    } else if (quickPick == null && !showChannelList) {
+                        val value = if (amount < 0) config.playbackWheelUp else config.playbackWheelDown
+                        val action = NavAction.entries.first { it.name == value }
+                        if (action == NavAction.NONE) false else { runNavAction(action); true }
+                    } else false
+                }
+            val currentWheelHandler = rememberUpdatedState(::handleWheel)
 
             val okPress = remember { OkPress() }
             var okLongJob by remember { mutableStateOf<Job?>(null) }
@@ -5650,7 +6338,17 @@ fun main() {
             CompositionLocalProvider(
                 LocalBackButtonVisible provides (config.backButtonMode == BackButtonMode.ALWAYS || inputMode.mouseActive),
             ) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (event.type == androidx.compose.ui.input.pointer.PointerEventType.Scroll) {
+                            val amount = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                            if (currentWheelHandler.value(amount)) event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+            }) {
             val session = vlcSession
             val channel = playingChannel
             val playbackBar = playbackBarFor(
@@ -5763,7 +6461,7 @@ fun main() {
                     nowEvents = nowEvents,
                     busy = busy,
                     fontScale = config.uiListFont / 100f,
-                    onClose = { pipPicking = false; showChannelList = false },
+                    onClose = { pipPicking = false; showChannelList = false; historySection = null; bouquetLoadGeneration++; busy = false },
                     onSelectedChange = { channelListSelected = it },
                     onBouquetSelected = ::selectBouquet,
                     onPlay = ::activateListRow,
@@ -5774,6 +6472,11 @@ fun main() {
                     buffered = bufferedChannelKeys(),
                     recordingChannels = activeRecordings.keys,
                     pipChannels = pipChannelNumbers(),
+                    blockedChannels = blockedKeys(),
+                    sectionName = historySection?.let(HistorySections::label),
+                    onSectionStep = historySection?.let { section ->
+                        { direction -> openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, section, direction)) }
+                    },
                     pickingPip = pipPicking,
                 )
             }

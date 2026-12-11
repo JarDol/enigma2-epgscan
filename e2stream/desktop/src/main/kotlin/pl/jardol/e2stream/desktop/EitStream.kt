@@ -112,6 +112,8 @@ internal class StreamTap(
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val upstreams = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     @Volatile private var closed = false
+    @Volatile var activeFixer: TsStreamFixer? = null
+        private set
 
     val url: String get() = "http://127.0.0.1:${server.localPort}/live.ts"
 
@@ -131,6 +133,7 @@ internal class StreamTap(
 
     private fun serve(socket: Socket) {
         var upstream: HttpURLConnection? = null
+        var fixer: TsStreamFixer? = null
         try {
             socket.use {
                 socket.soTimeout = 10_000
@@ -165,7 +168,9 @@ internal class StreamTap(
                 )
                 output.flush()
                 if (method == "HEAD") return
-                val fixer = fixerFactory?.invoke()
+                fixer = fixerFactory?.invoke()
+                synchronized(this) { activeFixer = fixer }
+                val currentFixer = fixer
                 val forward: (ByteArray, Int, Int) -> Unit = { b, o, l -> output.write(b, o, l) }
                 connection.inputStream.use { input ->
                     val bytes = ByteArray(188 * 512)
@@ -174,13 +179,16 @@ internal class StreamTap(
                         if (count < 0) break
                         if (count == 0) continue
                         tap?.let { runCatching { it(bytes, 0, count) } }
-                        if (fixer != null) fixer.feed(bytes, 0, count, forward) else output.write(bytes, 0, count)
+                        if (currentFixer != null) currentFixer.feed(bytes, 0, count, forward) else output.write(bytes, 0, count)
                         output.flush()
                     }
                 }
             }
         } catch (_: IOException) {
         } finally {
+            synchronized(this) {
+                if (activeFixer === fixer) activeFixer = null
+            }
             upstream?.let {
                 upstreams -= it
                 runCatching { it.disconnect() }

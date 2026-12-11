@@ -58,6 +58,22 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun historySectionsAreSharedButBlocksStayLocal() {
+        val source = DesktopConfig(
+            historySectionsOrder = listOf(LOCAL_REC_BOUQUET, HistorySections.HISTORY, REC_BOUQUET),
+            historySectionsHidden = setOf(REC_BOUQUET),
+            blockedChannels = "source",
+        )
+        val backup = SettingsBackup.backup(source)
+        assertFalse(backup.getJSONObject(SettingsBackup.WINDOWS).has("blockedChannels"))
+        backup.remove(SettingsBackup.WINDOWS)
+        val restored = SettingsBackup.restore(DesktopConfig(blockedChannels = "local"), backup).config
+        assertEquals(source.historySectionsOrder, restored.historySectionsOrder)
+        assertEquals(source.historySectionsHidden, restored.historySectionsHidden)
+        assertEquals("local", restored.blockedChannels)
+    }
+
+    @Test
     fun androidBackupMapsSharedSettings() {
         val android = JSONObject()
             .put("host", "10.0.0.5")

@@ -40,6 +40,8 @@ data class DesktopConfig(
     val uiBannerFont: Int = 100,
     val showRecordingIndicator: Boolean = true,
     val hiddenBouquets: Set<String> = emptySet(),
+    val bouquetOrder: List<String> = emptyList(),
+    val channelNumbering: String = "decoder",
     val resumeLast: Boolean = true,
     val lastBouquetRef: String = "",
     val lastChannelRef: String = "",
@@ -53,6 +55,11 @@ data class DesktopConfig(
     val pinMin: Int = 1,
     val navNoBanner: String = "",
     val navBanner: String = "",
+    val listInputMap: String = "",
+    val listWheelUp: String = "NONE",
+    val listWheelDown: String = "NONE",
+    val playbackWheelUp: String = "NONE",
+    val playbackWheelDown: String = "NONE",
     val backButtonMode: BackButtonMode = BackButtonMode.AUTO,
     val ftpUser: String = "root",
     val ftpPass: String = "",
@@ -160,6 +167,11 @@ data class DesktopConfig(
     val keepLastFrame: Boolean = true,
     /** Historia oglądanych kanałów (JSON: [{ref,name,bouquet}], najnowszy pierwszy, do 50). */
     val history: String = "[]",
+    val historyLimit: Int = 50,
+    val historyOrder: String = "buffers",
+    val historySectionsOrder: List<String> = emptyList(),
+    val historySectionsHidden: Set<String> = emptySet(),
+    val blockedChannels: String = "[]",
     /** Przejmowanie klawiszy systemowych przy aktywnym E2Stream: "remote" — tylko z pilota (USB/Bluetooth), "all", "off". */
     val systemKeys: String = "remote",
     /** Działanie przycisku zasilania Windows przed zmianą z E2Stream (−1 — nie zmieniano): "ac,dc". */
@@ -192,6 +204,8 @@ data class DesktopConfig(
             setProperty("uiBannerFont", uiBannerFont.toString())
             setProperty("showRecordingIndicator", showRecordingIndicator.toString())
             setProperty("hiddenBouquets", JSONArray(hiddenBouquets.sorted()).toString())
+            setProperty("bouquetOrder", bouquetOrder.joinToString("\n"))
+            setProperty("channelNumbering", channelNumbering)
             setProperty("resumeLast", resumeLast.toString())
             setProperty("lastBouquetRef", lastBouquetRef)
             setProperty("lastChannelRef", lastChannelRef)
@@ -205,6 +219,11 @@ data class DesktopConfig(
             setProperty("pinMin", pinMin.toString())
             setProperty("navNoBanner", navNoBanner)
             setProperty("navBanner", navBanner)
+            setProperty("listInputMap", listInputMap)
+            setProperty("listWheelUp", listWheelUp)
+            setProperty("listWheelDown", listWheelDown)
+            setProperty("playbackWheelUp", playbackWheelUp)
+            setProperty("playbackWheelDown", playbackWheelDown)
             setProperty("backButtonMode", backButtonMode.name)
             setProperty("ftpUser", ftpUser)
             setProperty("ftpPass", ftpPass)
@@ -289,6 +308,11 @@ data class DesktopConfig(
             setProperty("audioDelayMs", audioDelayMs.toString())
             setProperty("keepLastFrame", keepLastFrame.toString())
             setProperty("history", history)
+            setProperty("historyLimit", historyLimit.toString())
+            setProperty("historyOrder", historyOrder)
+            setProperty("historySectionsOrder", historySectionsOrder.joinToString("\n"))
+            setProperty("historySectionsHidden", JSONArray(historySectionsHidden.sorted()).toString())
+            setProperty("blockedChannels", blockedChannels)
             setProperty("systemKeys", systemKeys)
             setProperty("powerButtonPrev", powerButtonPrev)
     }
@@ -363,6 +387,8 @@ data class DesktopConfig(
                 uiBannerFont = int("uiBannerFont", defaults.uiBannerFont, 50..140),
                 showRecordingIndicator = bool("showRecordingIndicator", defaults.showRecordingIndicator),
                 hiddenBouquets = parseSet(properties.getProperty("hiddenBouquets")),
+                bouquetOrder = string("bouquetOrder", "").split('\n').filter(String::isNotBlank).distinct(),
+                channelNumbering = string("channelNumbering", defaults.channelNumbering).takeIf { it in ChannelNumbering.modes } ?: defaults.channelNumbering,
                 resumeLast = bool("resumeLast", defaults.resumeLast),
                 lastBouquetRef = string("lastBouquetRef", ""),
                 lastChannelRef = string("lastChannelRef", ""),
@@ -376,6 +402,11 @@ data class DesktopConfig(
                 pinMin = int("pinMin", defaults.pinMin, 0..600),
                 navNoBanner = string("navNoBanner", ""),
                 navBanner = string("navBanner", ""),
+                listInputMap = string("listInputMap", ""),
+                listWheelUp = string("listWheelUp", "NONE").takeIf { value -> ListInputAction.entries.any { it.name == value } } ?: "NONE",
+                listWheelDown = string("listWheelDown", "NONE").takeIf { value -> ListInputAction.entries.any { it.name == value } } ?: "NONE",
+                playbackWheelUp = string("playbackWheelUp", "NONE").takeIf { value -> NavAction.entries.any { it.name == value } } ?: "NONE",
+                playbackWheelDown = string("playbackWheelDown", "NONE").takeIf { value -> NavAction.entries.any { it.name == value } } ?: "NONE",
                 backButtonMode = BackButtonMode.entries.firstOrNull { it.name == properties.getProperty("backButtonMode") }
                     ?: BackButtonMode.AUTO,
                 ftpUser = string("ftpUser", defaults.ftpUser).ifBlank { defaults.ftpUser },
@@ -466,6 +497,13 @@ data class DesktopConfig(
                 audioDelayMs = (properties.getProperty("audioDelayMs")?.toIntOrNull() ?: defaults.audioDelayMs).coerceIn(-1000, 1000) / 50 * 50,
                 keepLastFrame = bool("keepLastFrame", defaults.keepLastFrame),
                 history = string("history", defaults.history),
+                historyLimit = properties.getProperty("historyLimit")?.toIntOrNull()?.takeIf { it in ChannelHistory.LIMITS } ?: defaults.historyLimit,
+                historyOrder = properties.getProperty("historyOrder")?.takeIf { it in setOf("buffers", "current") } ?: defaults.historyOrder,
+                historySectionsOrder = string("historySectionsOrder", "").split('\n').filter { it in HistorySections.defaults }.distinct(),
+                historySectionsHidden = parseSet(properties.getProperty("historySectionsHidden")).filterTo(mutableSetOf()) {
+                    it in HistorySections.defaults && it != HistorySections.HISTORY
+                },
+                blockedChannels = string("blockedChannels", defaults.blockedChannels),
                 systemKeys = properties.getProperty("systemKeys")?.takeIf { it in setOf("remote", "all", "off") } ?: defaults.systemKeys,
                 powerButtonPrev = string("powerButtonPrev", defaults.powerButtonPrev),
             )

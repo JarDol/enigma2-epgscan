@@ -30,6 +30,7 @@ internal fun updateHistoryProgrammes(pick: QuickPick?, tag: String, programmes: 
 /** Historia oglądanych kanałów ze wszystkich bukietów: najnowszy pierwszy, bez powtórzeń, do [LIMIT]. */
 internal object ChannelHistory {
     const val LIMIT = 50
+    val LIMITS = listOf(5, 10, 15, 20, 30, 40, 50)
 
     fun parse(json: String): List<HistoryEntry> = runCatching {
         val array = JSONArray(json)
@@ -45,20 +46,20 @@ internal object ChannelHistory {
     }.toString()
 
     /** Kanał na początek historii (ten sam kanał przeniesiony, nie zdublowany). */
-    fun push(json: String, entry: HistoryEntry): String {
+    fun push(json: String, entry: HistoryEntry, limit: Int = LIMIT): String {
         val key = serviceKey(entry.ref)
         val rest = parse(json).filterNot { serviceKey(it.ref) == key }
-        return encode((listOf(entry) + rest).take(LIMIT))
+        return encode((listOf(entry) + rest).take(limit.coerceIn(1, LIMIT)))
     }
 
-    fun addPip(json: String, entry: HistoryEntry): String {
+    fun addPip(json: String, entry: HistoryEntry, limit: Int = LIMIT): String {
         val key = serviceKey(entry.ref)
         val entries = parse(json)
         val index = entries.indexOfFirst { serviceKey(it.ref) == key }
         return if (index >= 0) {
-            encode(entries.mapIndexed { i, previous -> if (i == index) entry else previous })
+            encode(entries.mapIndexed { i, previous -> if (i == index) entry else previous }.take(limit.coerceIn(1, LIMIT)))
         } else {
-            encode(entries.take(LIMIT - 1) + entry)
+            encode(entries.take((limit.coerceIn(1, LIMIT) - 1).coerceAtLeast(0)) + entry)
         }
     }
 
@@ -71,4 +72,19 @@ internal object ChannelHistory {
                 else -> 2
             }
         }
+
+    fun orderedAroundCurrent(entries: List<HistoryEntry>, current: String?, pip: Map<String, Int>): List<HistoryEntry> {
+        val currentKey = current?.let(::serviceKey)
+        val unique = entries.distinctBy { serviceKey(it.ref) }
+        val previous = unique.filter { serviceKey(it.ref) != currentKey && serviceKey(it.ref) !in pip }.asReversed()
+        val selected = unique.firstOrNull { serviceKey(it.ref) == currentKey }
+        val pipRows = unique.filter { serviceKey(it.ref) != currentKey && serviceKey(it.ref) in pip }
+            .sortedBy { pip[serviceKey(it.ref)] }
+        return previous + listOfNotNull(selected) + pipRows
+    }
+
+    fun selectedIndex(entries: List<HistoryEntry>, selected: String?, current: String?): Int {
+        val key = (selected ?: current)?.let(::serviceKey)
+        return entries.indexOfFirst { serviceKey(it.ref) == key }.coerceAtLeast(0)
+    }
 }

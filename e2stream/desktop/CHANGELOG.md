@@ -3,6 +3,17 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.11
+
+- Kolejność i widoczność bukietów oraz numeracja kanałów dekodera, Auto, 100 i 1000; wyszukiwanie numerów w widocznych bukietach.
+- Historia z ustawianym limitem, opcjonalną kolejnością Androida, numerami i informacją o audycji; długie listy kanałów i historii mają karuzelę.
+- Sekcje historii, nagrań dekodera i lokalnych nagrań z konfiguracją kolejności i widoczności oraz przełączaniem lewo/prawo.
+- Osobne przypisania akcji pilota i rolki myszy na liście oraz rolki podczas oglądania. W opisie EPG góra/dół przewija treść, a lewo/prawo wybiera akcje.
+- Ręczne blokowanie problematycznych kanałów, ich lista, próba odtwarzania i odblokowanie; wykrywanie nierozkodowanego strumienia lub 30 sekund bez klatek. Brak obrazu sam w sobie nie oznacza szyfrowania.
+- Ochrona nagrań podczas porządkowania buforów i PiP po zmianie widoczności bukietów lub zablokowaniu kanału.
+- Nie sprawdzono działania na rzeczywistym dekoderze i pilocie.
+- Znany problem: głośność pilota Xiaomi może dodatkowo zmieniać głośność Windows.
+
 ## 0.7.10
 
 - Powiększono wspólny układ opisów audycji, okien nagrań i harmonogramów oraz rozbudowanych list EPG i historii.

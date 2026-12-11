@@ -90,6 +90,26 @@ Programme descriptions, recording actions, schedules and detailed EPG/History
 lists use wider dialogs sized for their titles and option labels. Dialogs stay
 within 90% of the application width (up to 1280 dp); short confirmations remain
 compact, and programme action buttons still wrap when space is limited.
+In programme descriptions, Left/Right selects an action and Up/Down scrolls the
+description. Closing the EIT preview restores the EIT action selection.
+History opens on the playing channel and supports a configurable limit of
+5–50 entries and an optional Android-style order; the existing order and limit
+remain the defaults for Windows. Reducing the limit removes the oldest entries.
+The bouquet settings also allow reordering TV and recording bouquets; at least
+one TV bouquet remains visible. Channel numbering can use receiver numbers or
+per-bouquet 100/1000 ranges (including automatic range selection).
+Long channel and History lists wrap with the selected row centred; shorter lists
+and recording lists retain normal scrolling. History's Left/Right controls
+switch between independently ordered and optionally hidden History, receiver
+recordings and local recordings sections.
+List-key actions and the mouse wheel can be assigned separately for channel
+lists and playback; the default wheel behaviour remains ordinary scrolling.
+The current programme description offers manual channel blocking after 30
+seconds without video frames or when repeated transport-stream samples indicate
+that the receiver is not decrypting the channel. A lack of frames alone does
+not identify the cause.
+Blocked channels remain local, cannot be started normally or added to PiP, and
+can be tried or unblocked from **Zablokowane kanały** in the menu.
 
 **EPG guide:** INFO shows the current programme description, the menu and
 navigation actions open channel EPG, Multi EPG (GUIDE; ◀ ▶ move the time by

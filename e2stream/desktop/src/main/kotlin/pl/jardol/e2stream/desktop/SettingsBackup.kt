@@ -40,7 +40,7 @@ internal object SettingsBackup {
     /** Ustawienia zależne od komputera albo stanu — nie trafiają do kopii ani z niej nie wracają. */
     private val excluded = setOf(
         "host", "lastBouquetRef", "lastChannelRef", "tsDir", "piconDir", "logDir", "lastPiconFetchDay",
-        "lastEpgFetch", "epgPackIdentity", "epgPackCheckAt", "backupDecision", "recLocalDir", "lastUpdateCheck", "deviceName",
+        "lastEpgFetch", "epgPackIdentity", "epgPackCheckAt", "backupDecision", "recLocalDir", "lastUpdateCheck", "deviceName", "blockedChannels",
     )
 
     // nazwa w Androidzie → nazwa w Windows
@@ -55,7 +55,7 @@ internal object SettingsBackup {
         "tsBannerSec" to "tsBannerSec",
         "epgDays" to "epgDays", "confirmDialogSec" to "confirmDialogSec", "epgChannelSec" to "epgChannelSec",
         "epgMultiSec" to "epgMultiSec", "infoDialogSec" to "infoDialogSec", "zapHistoryDays" to "zapHistoryDays",
-        "epgEventSec" to "actionDialogSec", "stallSec" to "stallSec",
+        "epgEventSec" to "actionDialogSec", "stallSec" to "stallSec", "historyLimit" to "historyLimit",
     )
     private val strings = linkedMapOf(
         "pluginToken" to "pluginToken", "user" to "username", "pass" to "password",
@@ -63,6 +63,9 @@ internal object SettingsBackup {
         "pin" to "pin", "epgHour" to "epgHour", "epgUpdateMode" to "epgUpdateMode", "appLanguage" to "appLanguage",
         "startBouquet" to "startBouquetRef", "startChannel" to "startChannelRef", "startChannelName" to "startChannelName",
         "discoverySubnet" to "discoverySubnet",
+        "bouquetOrder" to "bouquetOrder",
+        "historySectionsOrder" to "historySectionsOrder",
+        "channelNumbering" to "channelNumbering",
     )
     private val bools = linkedMapOf(
         "resumeLast" to "resumeLast", "invertUpDown" to "invertUpDown", "tsBackLive" to "tsBackLive",
@@ -80,6 +83,7 @@ internal object SettingsBackup {
         for ((android, windows) in strings) json.put(android, properties.getProperty(windows).orEmpty())
         for ((android, windows) in bools) properties.getProperty(windows)?.toBooleanStrictOrNull()?.let { json.put(android, it) }
         json.put("hiddenBouquets", JSONArray(config.hiddenBouquets.sorted()))
+        json.put("historySectionsHidden", JSONArray(config.historySectionsHidden.sorted()))
         val all = JSONObject()
         for (name in properties.stringPropertyNames().sorted()) {
             if (name !in excluded) all.put(name, properties.getProperty(name))
@@ -120,6 +124,11 @@ internal object SettingsBackup {
             backup.optJSONArray("hiddenBouquets")?.let { array ->
                 val refs = (0 until array.length()).mapNotNull { array.opt(it) as? String }
                 properties.setProperty("hiddenBouquets", JSONArray(refs.sorted()).toString())
+                count++
+            }
+            backup.optJSONArray("historySectionsHidden")?.let { array ->
+                val refs = (0 until array.length()).mapNotNull { array.opt(it) as? String }
+                properties.setProperty("historySectionsHidden", JSONArray(refs.sorted()).toString())
                 count++
             }
         }

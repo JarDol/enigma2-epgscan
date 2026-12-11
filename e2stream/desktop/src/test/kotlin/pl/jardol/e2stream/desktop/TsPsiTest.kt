@@ -81,6 +81,22 @@ class TsPsiTest {
     }
 
     @Test
+    fun countsOnlyValidDataPacketsAcrossSplitReadsAndResetsSamples() {
+        val fixer = TsStreamFixer(sid, { null }, waitForPcr = false, log = {})
+        val scrambled = es(videoPid).apply { this[3] = 0x90.toByte() }
+        val damaged = es(audioPid).apply { this[1] = (this[1].toInt() or 0x80).toByte() }
+        val adaptationOnly = es(videoPid).apply { this[3] = 0x20 }
+        feedAll(fixer, TsStreamFixer.packetize(patSection(), 0),
+            TsStreamFixer.packetize(pmtSection(), pmtPid), scrambled, es(audioPid),
+            damaged, adaptationOnly, es(0x1fff))
+        assertEquals(2L to 1L, fixer.takeScramble())
+        assertEquals(0L to 0L, fixer.takeScramble())
+        feedAll(fixer, scrambled)
+        fixer.newConnection()
+        assertEquals(0L to 0L, fixer.takeScramble())
+    }
+
+    @Test
     fun injectsCachedPmtWhenDecoderSendsNone() {
         var now = 1_000L
         val logs = mutableListOf<String>()

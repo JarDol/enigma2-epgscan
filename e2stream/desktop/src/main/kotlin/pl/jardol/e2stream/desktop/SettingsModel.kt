@@ -46,6 +46,7 @@ internal enum class SettingsScreen(val title: String, val description: String = 
     INFO("Informacje i aktualizacje", "wersja aplikacji i VLC, aktualizacje, opis aplikacji i wtyczki EPG Scan"),
     LOGS("Logi i zrzuty", "statystyki, log na dekoder, miejsce zapisu, diagnostyka pilota"),
     REMOTE_KEYS("Klawisze pilota"),
+    LIST_INPUTS("Akcje na liście kanałów i historii"),
     NAV_NO_BANNER("OK i strzałki — bez paska"),
     NAV_BANNER("OK i strzałki — z paskiem kanału"),
     REMOTE_TEST("Test pilota"),

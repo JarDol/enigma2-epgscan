@@ -61,6 +61,16 @@ internal class TsStreamFixer(
     private var programPids = emptySet<Int>()
     private var skipped = 0L
     private val skippedPids = HashMap<Int, Int>()
+    private var dataPackets = 0L
+    private var scrambledPackets = 0L
+
+    @Synchronized
+    fun takeScramble(): Pair<Long, Long> {
+        val result = dataPackets to scrambledPackets
+        dataPackets = 0
+        scrambledPackets = 0
+        return result
+    }
 
     /** Ostatnie PAT i PMT programu jako pakiety TS — na początek odczytu z bufora (odtwarzacz od razu zna ścieżki). */
     fun psiHeader(): ByteArray? {
@@ -77,6 +87,8 @@ internal class TsStreamFixer(
         noPcrSince = null
         skipped = 0
         skippedPids.clear()
+        dataPackets = 0
+        scrambledPackets = 0
         patSeenAt = 0
         sectionLength = 0
     }
@@ -126,6 +138,10 @@ internal class TsStreamFixer(
             var payload = o + 4
             if ((afc and 2) != 0) payload = o + 5 + u(p, o + 4)
             if ((afc and 1) != 0 && payload < o + PACKET) {
+                if (pid > 0x1f && pid != 0x1fff && pid != pmtPid) {
+                    dataPackets++
+                    if ((u(p, o + 3) and 0xc0) != 0) scrambledPackets++
+                }
                 if (pid == 0 && pusi) pat(p, o, payload)
                 else if (pid == pmtPid && pmtPid > 0) pmtPacket(p, o, payload, pusi)
             }
