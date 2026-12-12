@@ -3,6 +3,10 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.13
+
+- Przeniesiono belkę nawigacji nad listę: położenie jest takie samo w liście kanałów i Historii.
+
 ## 0.7.12
 
 - Ujednolicono okno Historii i nagrań: mają ten sam rozmiar, stały układ oraz przyciski na dole.

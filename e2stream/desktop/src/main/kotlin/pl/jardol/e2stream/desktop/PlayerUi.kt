@@ -542,6 +542,54 @@ internal fun ChannelListDialog(
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.primary,
                 )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f, fill = false)) {
+                        OutlinedButton(
+                            onClick = { bouquetMenuExpanded = true },
+                            enabled = sectionName == null && !busy && bouquets.size > 1,
+                        ) {
+                            Text(
+                                sectionName?.let { "Sekcja: $it" } ?: "Bukiet: ${bouquet?.name ?: "Kanały"}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        DropdownMenu(expanded = bouquetMenuExpanded, onDismissRequest = { bouquetMenuExpanded = false }) {
+                            bouquets.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text(item.name) },
+                                    onClick = {
+                                        bouquetMenuExpanded = false
+                                        onBouquetSelected(item)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { if (onSectionStep != null) onSectionStep(-1) else bouquetOffset(bouquets, bouquet, -1)?.let(onBouquetSelected) },
+                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
+                    ) { Text(if (onSectionStep != null) "◀ Sekcja" else "◀ Bukiet") }
+                    OutlinedButton(
+                        onClick = { if (onSectionStep != null) onSectionStep(1) else bouquetOffset(bouquets, bouquet, 1)?.let(onBouquetSelected) },
+                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
+                    ) { Text(if (onSectionStep != null) "Sekcja ▶" else "Bukiet ▶") }
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    Text(
+                        if (onSectionStep != null) "← → sekcja  •  ↑ ↓ pozycja"
+                        else if (recordings.isEmpty()) "← → bukiet  •  ↑ ↓ kanał"
+                        else "← → bukiet  •  ↑ ↓ nagranie",
+                        modifier = Modifier.weight(1f),
+                        color = secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    BackButton(onClick = onClose)
+                }
                 LazyColumn(Modifier.weight(3f), state = listState) {
                     items(if (carousel) channels.size * 3 else channels.size) { position ->
                         val index = if (carousel) position % channels.size else position
@@ -651,54 +699,6 @@ internal fun ChannelListDialog(
                         Text(it, color = secondary, fontSize = 15.sp * fontScale)
                     }
                     Text("Wybierz kanał myszą lub naciśnij Enter.", color = secondary)
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f, fill = false)) {
-                        OutlinedButton(
-                            onClick = { bouquetMenuExpanded = true },
-                            enabled = sectionName == null && !busy && bouquets.size > 1,
-                        ) {
-                            Text(
-                                sectionName?.let { "Sekcja: $it" } ?: "Bukiet: ${bouquet?.name ?: "Kanały"}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        DropdownMenu(expanded = bouquetMenuExpanded, onDismissRequest = { bouquetMenuExpanded = false }) {
-                            bouquets.forEach { item ->
-                                DropdownMenuItem(
-                                    text = { Text(item.name) },
-                                    onClick = {
-                                        bouquetMenuExpanded = false
-                                        onBouquetSelected(item)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { if (onSectionStep != null) onSectionStep(-1) else bouquetOffset(bouquets, bouquet, -1)?.let(onBouquetSelected) },
-                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
-                    ) { Text(if (onSectionStep != null) "◀ Sekcja" else "◀ Bukiet") }
-                    OutlinedButton(
-                        onClick = { if (onSectionStep != null) onSectionStep(1) else bouquetOffset(bouquets, bouquet, 1)?.let(onBouquetSelected) },
-                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
-                    ) { Text(if (onSectionStep != null) "Sekcja ▶" else "Bukiet ▶") }
-                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    Text(
-                        if (onSectionStep != null) "← → sekcja  •  ↑ ↓ pozycja"
-                        else if (recordings.isEmpty()) "← → bukiet  •  ↑ ↓ kanał"
-                        else "← → bukiet  •  ↑ ↓ nagranie",
-                        modifier = Modifier.weight(1f),
-                        color = secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    BackButton(onClick = onClose)
                 }
             }
         }
