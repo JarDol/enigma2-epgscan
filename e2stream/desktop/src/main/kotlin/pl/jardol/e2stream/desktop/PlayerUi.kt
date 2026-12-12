@@ -1,8 +1,10 @@
 package pl.jardol.e2stream.desktop
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -465,6 +467,7 @@ private fun ChannelBanner(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun ChannelListDialog(
     bouquet: Bouquet?,
     bouquets: List<Bouquet>,
@@ -485,6 +488,8 @@ internal fun ChannelListDialog(
     recordingChannels: Set<String> = emptySet(),
     pipChannels: Map<String, Int> = emptyMap(),
     blockedChannels: Set<String> = emptySet(),
+    rowSubtitles: Map<String, String> = emptyMap(),
+    onLongSelect: ((Channel) -> Unit)? = null,
     sectionName: String? = null,
     onSectionStep: ((Int) -> Unit)? = null,
     pickingPip: Boolean = false,
@@ -532,52 +537,10 @@ internal fun ChannelListDialog(
                     .focusable().padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f, fill = false)) {
-                        OutlinedButton(
-                            onClick = { bouquetMenuExpanded = true },
-                            enabled = sectionName == null && !busy && bouquets.size > 1,
-                        ) {
-                            Text(sectionName ?: "${if (pickingPip) "PiP — " else ""}Bukiet: ${bouquet?.name ?: "Kanały"}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        DropdownMenu(
-                            expanded = bouquetMenuExpanded,
-                            onDismissRequest = { bouquetMenuExpanded = false },
-                        ) {
-                            bouquets.forEach { item ->
-                                DropdownMenuItem(
-                                    text = { Text(item.name) },
-                                    onClick = {
-                                        bouquetMenuExpanded = false
-                                        onBouquetSelected(item)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { if (onSectionStep != null) onSectionStep(-1) else bouquetOffset(bouquets, bouquet, -1)?.let(onBouquetSelected) },
-                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
-                    ) { Text(if (onSectionStep != null) "◀ Sekcja" else "◀ Bukiet") }
-                    OutlinedButton(
-                        onClick = { if (onSectionStep != null) onSectionStep(1) else bouquetOffset(bouquets, bouquet, 1)?.let(onBouquetSelected) },
-                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
-                    ) { Text(if (onSectionStep != null) "Sekcja ▶" else "Bukiet ▶") }
-                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    BackButton(onClick = onClose)
-                }
-                // Podpowiedź w osobnym wierszu — w jednym rzędzie ściskała przycisk bukietu do pionowego paska.
                 Text(
-                    if (onSectionStep != null) "← → sekcja   •   ↑ ↓ nagranie   •   OK otwórz/odtwórz   •   Wstecz katalog wyżej/zamknij"
-                    else if (recordings.isEmpty()) "← → bukiet   •   ↑ ↓ kanał   •   OK oglądaj   •   Menu bufor   •   Wstecz zamknij"
-                    else "← → bukiet   •   ↑ ↓ nagranie   •   OK otwórz/odtwórz   •   Wstecz katalog wyżej/zamknij",
-                    color = secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    sectionName ?: "${if (pickingPip) "PiP — " else ""}Bukiet: ${bouquet?.name ?: "Kanały"}",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.primary,
                 )
                 LazyColumn(Modifier.weight(3f), state = listState) {
                     items(if (carousel) channels.size * 3 else channels.size) { position ->
@@ -585,16 +548,20 @@ internal fun ChannelListDialog(
                         val channel = channels[index]
                         val recording = recordings[channel.ref]
                         val event = nowEvents[serviceKey(channel.ref)]?.takeIf { it.begin <= now && now < it.end }
+                        val rowSubtitle = rowSubtitles[serviceKey(channel.ref)].orEmpty()
                         val isSelected = index == selected
                         val primaryText = if (isSelected) colors.onPrimaryContainer else colors.onSurface
                         val secondaryText = if (isSelected) colors.onPrimaryContainer else secondary
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .background(if (isSelected) colors.primaryContainer else Color.Transparent, RoundedCornerShape(6.dp))
-                                .clickable {
-                                    onSelectedChange(index)
-                                    onPlay(channel)
-                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        onSelectedChange(index)
+                                        onPlay(channel)
+                                    },
+                                    onLongClick = onLongSelect?.let { { it(channel) } },
+                                )
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -632,11 +599,28 @@ internal fun ChannelListDialog(
                                         PlaybackBadgeView(it, fontScale)
                                     }
                                 }
-                                Text(event?.title ?: "Brak danych EPG", color = secondaryText, fontSize = 16.sp * fontScale, maxLines = 1)
+                                Text(
+                                    listOfNotNull(rowSubtitle.takeIf { it.isNotBlank() }, event?.title ?: "Brak danych EPG").joinToString(" · "),
+                                    color = secondaryText,
+                                    fontSize = 16.sp * fontScale,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             if (event != null && event.end > event.begin) {
                                 Text("${time(event.begin)}–${time(event.end)}", color = secondaryText, fontSize = 16.sp * fontScale)
                             }
+                        }
+                    }
+                    if (channels.isEmpty()) {
+                        item {
+                            Text(
+                                if (sectionName == HistorySections.label(HistorySections.HISTORY)) "Historia kanałów jest pusta."
+                                else if (busy) "Wczytywanie…"
+                                else "Brak pozycji.",
+                                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                color = secondary,
+                            )
                         }
                     }
                 }
@@ -663,7 +647,58 @@ internal fun ChannelListDialog(
                         color = colors.onSurface,
                         fontSize = 19.sp * fontScale,
                     )
+                    rowSubtitles[channel?.let { serviceKey(it.ref) }]?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = secondary, fontSize = 15.sp * fontScale)
+                    }
                     Text("Wybierz kanał myszą lub naciśnij Enter.", color = secondary)
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f, fill = false)) {
+                        OutlinedButton(
+                            onClick = { bouquetMenuExpanded = true },
+                            enabled = sectionName == null && !busy && bouquets.size > 1,
+                        ) {
+                            Text(
+                                sectionName?.let { "Sekcja: $it" } ?: "Bukiet: ${bouquet?.name ?: "Kanały"}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        DropdownMenu(expanded = bouquetMenuExpanded, onDismissRequest = { bouquetMenuExpanded = false }) {
+                            bouquets.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text(item.name) },
+                                    onClick = {
+                                        bouquetMenuExpanded = false
+                                        onBouquetSelected(item)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { if (onSectionStep != null) onSectionStep(-1) else bouquetOffset(bouquets, bouquet, -1)?.let(onBouquetSelected) },
+                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
+                    ) { Text(if (onSectionStep != null) "◀ Sekcja" else "◀ Bukiet") }
+                    OutlinedButton(
+                        onClick = { if (onSectionStep != null) onSectionStep(1) else bouquetOffset(bouquets, bouquet, 1)?.let(onBouquetSelected) },
+                        enabled = !busy && (onSectionStep != null || bouquets.size > 1),
+                    ) { Text(if (onSectionStep != null) "Sekcja ▶" else "Bukiet ▶") }
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    Text(
+                        if (onSectionStep != null) "← → sekcja  •  ↑ ↓ pozycja"
+                        else if (recordings.isEmpty()) "← → bukiet  •  ↑ ↓ kanał"
+                        else "← → bukiet  •  ↑ ↓ nagranie",
+                        modifier = Modifier.weight(1f),
+                        color = secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    BackButton(onClick = onClose)
                 }
             }
         }

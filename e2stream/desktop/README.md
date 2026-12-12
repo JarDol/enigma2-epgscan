@@ -101,7 +101,9 @@ per-bouquet 100/1000 ranges (including automatic range selection).
 Long channel and History lists wrap with the selected row centred; shorter lists
 and recording lists retain normal scrolling. History's Left/Right controls
 switch between independently ordered and optionally hidden History, receiver
-recordings and local recordings sections.
+recordings and local recordings sections. These sections share one consistently
+sized window with navigation controls at the bottom; changing section keeps the
+window open and replaces its contents in place.
 List-key actions and the mouse wheel can be assigned separately for channel
 lists and playback; the default wheel behaviour remains ordinary scrolling.
 The current programme description offers manual channel blocking after 30

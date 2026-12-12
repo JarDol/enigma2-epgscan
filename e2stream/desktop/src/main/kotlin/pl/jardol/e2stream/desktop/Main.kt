@@ -171,6 +171,13 @@ fun main() {
             var pluginStatus by remember { mutableStateOf("nie sprawdzono") }
             var showChannelList by remember { mutableStateOf(false) }
             var historySection by remember { mutableStateOf<String?>(null) }
+            var historyChannels by remember { mutableStateOf<List<Channel>>(emptyList()) }
+            var historyEvents by remember { mutableStateOf<Map<String, NowEvent>>(emptyMap()) }
+            var historySubtitles by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+            var historyEntriesByKey by remember { mutableStateOf<Map<String, HistoryEntry>>(emptyMap()) }
+            var historyNumbers by remember { mutableStateOf<Map<Pair<String, String>, Int>>(emptyMap()) }
+            var historyLoadGeneration by remember { mutableIntStateOf(0) }
+            var onHistoryPlay by remember { mutableStateOf<((Channel) -> Unit)?>(null) }
             var showMenu by navigation::showMenu
             var channelListSelected by remember { mutableIntStateOf(0) }
             var captureButton by remember { mutableStateOf<VirtualRemoteKey?>(null) }
@@ -590,6 +597,12 @@ fun main() {
                     LOCAL_RECORDINGS_BOUQUET.takeIf { LOCAL_REC_BOUQUET !in config.hiddenBouquets },
                 ), config.bouquetOrder)
             }
+
+            fun displayedChannels(): List<Channel> =
+                if (historySection == HistorySections.HISTORY) historyChannels else channels
+
+            fun displayedNowEvents(): Map<String, NowEvent> =
+                if (historySection == HistorySections.HISTORY) historyEvents else nowEvents
 
             suspend fun numberingStep(current: DesktopConfig, currentCatalog: DecoderCatalog): Int {
                 if (current.channelNumbering != "auto") return ChannelNumbering.step(current.channelNumbering, emptyList())
@@ -1827,6 +1840,10 @@ fun main() {
             }
 
             fun activateListRow(row: Channel) {
+                if (historySection == HistorySections.HISTORY) {
+                    onHistoryPlay?.invoke(row)
+                    return
+                }
                 val recording = recRows[row.ref]
                 if (pipPicking) {
                     if (row.ref.startsWith(REC_PREFIX) || isRecordingsBouquet(selectedBouquet?.ref)) {
@@ -3796,14 +3813,16 @@ fun main() {
             }
 
             lateinit var openHistorySection: (String) -> Unit
-            /** Okno „Historia”: ostatnio oglądane kanały ze wszystkich bukietów; wybór przełącza też bukiet. */
+            /** Historia i nagrania korzystają z jednego listowego okna; zmiana sekcji podmienia tylko jego dane. */
             fun openHistory(selectedRef: String? = null) {
                 historySection = HistorySections.HISTORY
-                showChannelList = false
+                quickPick = null
+                showChannelList = true
                 bouquetLoadGeneration++
                 busy = false
-                val buffered = bufferedChannelKeys()
-                val pip = pipChannelNumbers()
+                val generation = ++historyLoadGeneration
+                historyNumbers = emptyMap()
+                historyEvents = emptyMap()
                 fun historyEntries(): List<HistoryEntry> {
                     val members = visibleMembers
                     val keep = pipChannelNumbers().keys + listOfNotNull(playingChannel?.let { serviceKey(it.ref) })
@@ -3815,28 +3834,27 @@ fun main() {
                     } else ChannelHistory.ordered(saved, bufferedChannelKeys(), pipChannelNumbers().keys)
                 }
                 var entries = historyEntries()
-                if (entries.isEmpty()) {
-                    quickPick = QuickPick(
-                        title = "Historia kanałów",
-                        options = listOf("Historia kanałów jest pusta."),
-                        selected = 0,
-                        tag = "history-empty",
-                        onBack = { historySection = null },
-                        onHorizontal = { direction ->
-                            openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, HistorySections.HISTORY, direction))
-                        },
-                    ) {}
-                    return
-                }
                 val bouquetNames = catalog?.bouquets.orEmpty().associate { it.ref to it.name }
-                val current = playingChannel?.let { serviceKey(it.ref) }
-                val historyTag = "history-${java.util.UUID.randomUUID()}"
-                var numbers = emptyMap<Pair<String, String>, Int>()
-                fun historyLabel(entry: HistoryEntry): String {
-                    val number = numbers[entry.bouquet to serviceKey(entry.ref)]?.takeIf { it > 0 }
-                    val name = if (isBlocked(entry.ref)) "⛔ ${entry.name}" else entry.name
-                    return if (number == null) name else "$number  $name"
+                fun rows(entries: List<HistoryEntry>): List<Channel> = entries.map { entry ->
+                    Channel(historyNumbers[entry.bouquet to serviceKey(entry.ref)] ?: 0, entry.name, entry.ref)
                 }
+                fun refreshRows(next: List<HistoryEntry>, selectedKey: String? = null) {
+                    historyEntriesByKey = next.associateBy { serviceKey(it.ref) }
+                    historySubtitles = next.associate { entry ->
+                        serviceKey(entry.ref) to listOfNotNull(
+                            "oglądany".takeIf { serviceKey(entry.ref) == playingChannel?.let { serviceKey(it.ref) } },
+                            bouquetNames[entry.bouquet],
+                        ).joinToString(" · ")
+                    }
+                    val mapped = rows(next)
+                    historyChannels = mapped
+                    if (next.isNotEmpty()) {
+                        channelListSelected = selectedKey?.let { key -> mapped.indexOfFirst { serviceKey(it.ref) == key } }
+                            ?.takeIf { it >= 0 }
+                            ?: ChannelHistory.selectedIndex(next, selectedRef, playingChannel?.ref)
+                    } else channelListSelected = 0
+                }
+                refreshRows(entries, selectedRef?.let(::serviceKey))
                 fun playHistory(entry: HistoryEntry) {
                     if (isBlocked(entry.ref)) {
                         status = "Kanał ${entry.name} jest zablokowany."
@@ -3861,6 +3879,9 @@ fun main() {
                                 val channel = list.firstOrNull { serviceKey(it.ref) == key } ?: continue
                                 if (selectedBouquet?.ref != bouquet.ref && !loadBouquetChannels(bouquet)) return@launch
                                 if (generation != playbackRequestGeneration) return@launch
+                                showChannelList = false
+                                historySection = null
+                                onHistoryPlay = null
                                 selectChannel(channels.firstOrNull { serviceKey(it.ref) == key } ?: channel)
                                 return@launch
                             }
@@ -3874,54 +3895,26 @@ fun main() {
                         }
                     }
                 }
-                quickPick = QuickPick(
-                    title = "Historia kanałów",
-                    options = entries.map(::historyLabel),
-                    selected = ChannelHistory.selectedIndex(entries, selectedRef, playingChannel?.ref),
-                    tag = historyTag,
-                    carousel = true,
-                    onBack = { historySection = null },
-                    onHorizontal = { direction ->
-                        openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, HistorySections.HISTORY, direction))
-                    },
-                    translucentBackground = true,
-                    iconChannels = entries.map { Channel(0, it.name, it.ref) },
-                    iconStyle = piconStyle(config),
-                    iconScale = config.uiListIcon / 100f,
-                    badges = entries.map { entry ->
-                        val key = serviceKey(entry.ref)
-                        channelPlaybackBadge(key in buffered, pip[key], key in activeRecordings)
-                    },
-                    onLongSelect = { index ->
-                        val pick = quickPick
-                        val entry = entries.getOrNull(index)
-                        if (pick?.tag == historyTag && entry != null) {
-                            showListChannelEvent(
-                                Channel(0, entry.name, entry.ref), { openHistory(entry.ref) },
-                                { playHistory(entry) }, historyBouquet = entry.bouquet,
-                            ) {
-                                quickPick?.tag == historyTag && quickPick?.selected == index
-                            }
-                        }
-
-                    },
-                    subtitles = entries.map { entry ->
-                        listOfNotNull(
-                            "oglądany".takeIf { serviceKey(entry.ref) == current },
-                            bouquetNames[entry.bouquet],
-                        ).joinToString(" · ").ifBlank { null }
-                    },
-                ) { index ->
-                    playHistory(entries[index])
-                }
+                onHistoryPlay = { row -> historyEntriesByKey[serviceKey(row.ref)]?.let(::playHistory) }
                 scope.launch {
-                    val loadedEntries = entries.toList()
-                    val programmes = withContext(Dispatchers.IO) {
-                        val now = Instant.now().epochSecond
-                        loadedEntries.map { entry -> historyProgramme(epgRepo.nowNext(entry.ref, now).first) }
+                    try {
+                        val loadedEntries = entries.toList()
+                        val programmeEvents = withContext(Dispatchers.IO) {
+                            val now = Instant.now().epochSecond
+                            loadedEntries.mapNotNull { entry ->
+                                epgRepo.nowNext(entry.ref, now).first?.let {
+                                    serviceKey(entry.ref) to NowEvent(it.title, it.begin, it.end)
+                                }
+                            }.toMap()
+                        }
+                        if (historyLoadGeneration == generation && historySection == HistorySections.HISTORY) {
+                            historyEvents = programmeEvents
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logInfo("Historia: nie udało się odczytać EPG: ${e.message}")
                     }
-                    val byKey = loadedEntries.mapIndexed { index, entry -> serviceKey(entry.ref) to programmes[index] }.toMap()
-                    quickPick = updateHistoryProgrammes(quickPick, historyTag, entries.map { byKey[serviceKey(it.ref)] })
                 }
                 scope.launch {
                     val currentCatalog = catalog ?: return@launch
@@ -3943,14 +3936,16 @@ fun main() {
                                 }.awaitAll()
                             }
                         }
-                        if (catalog !== currentCatalog || quickPick?.tag != historyTag ||
+                        if (historyLoadGeneration != generation || catalog !== currentCatalog ||
+                            historySection != HistorySections.HISTORY ||
                             config.hiddenBouquets != currentConfig.hiddenBouquets ||
                             config.channelNumbering != currentConfig.channelNumbering || config.bouquetOrder != currentConfig.bouquetOrder
                         ) return@launch
-                        numbers = fetched.flatMap { (bouquet, list) ->
+                        val selectedKey = historyChannels.getOrNull(channelListSelected)?.let { serviceKey(it.ref) }
+                        historyNumbers = fetched.flatMap { (bouquet, list) ->
                             list.map { (bouquet to serviceKey(it.ref)) to it.number }
                         }.toMap()
-                        quickPick = quickPick?.takeIf { it.tag == historyTag }?.copy(options = entries.map(::historyLabel))
+                        refreshRows(entries, selectedKey)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -3958,40 +3953,21 @@ fun main() {
                     }
                 }
                 scope.launch {
-                    while (quickPick?.tag == historyTag) {
+                    while (historyLoadGeneration == generation && historySection == HistorySections.HISTORY) {
                         delay(500)
-                        val pick = quickPick?.takeIf { it.tag == historyTag } ?: break
-                        val liveBuffered = bufferedChannelKeys()
-                        val livePip = pipChannelNumbers()
+                        val selectedKey = historyChannels.getOrNull(channelListSelected)?.let { serviceKey(it.ref) }
                         val liveEntries = historyEntries()
-                        if (liveEntries.isEmpty()) {
-                            openHistory()
-                            break
-                        }
-                        val selectedKey = entries.getOrNull(pick.selected)?.let { serviceKey(it.ref) }
-                        val details = entries.mapIndexed { index, entry ->
-                            serviceKey(entry.ref) to pick.details.getOrNull(index)
-                        }.toMap()
-                        val liveCurrent = playingChannel?.let { serviceKey(it.ref) }
-                        val updated = pick.copy(
-                            options = liveEntries.map(::historyLabel),
-                            selected = liveEntries.indexOfFirst { serviceKey(it.ref) == selectedKey }
-                                .takeIf { it >= 0 } ?: pick.selected.coerceIn(liveEntries.indices),
-                            iconChannels = liveEntries.map { Channel(0, it.name, it.ref) },
-                            badges = liveEntries.map { entry ->
-                                val key = serviceKey(entry.ref)
-                                channelPlaybackBadge(key in liveBuffered, livePip[key], key in activeRecordings)
-                            },
-                            subtitles = liveEntries.map { entry ->
-                                listOfNotNull(
-                                    "oglądany".takeIf { serviceKey(entry.ref) == liveCurrent },
+                        if (liveEntries != entries || historyChannels != rows(liveEntries)) {
+                            entries = liveEntries
+                            refreshRows(liveEntries, selectedKey)
+                        } else {
+                            historySubtitles = liveEntries.associate { entry ->
+                                serviceKey(entry.ref) to listOfNotNull(
+                                    "oglądany".takeIf { serviceKey(entry.ref) == playingChannel?.let { serviceKey(it.ref) } },
                                     bouquetNames[entry.bouquet],
-                                ).joinToString(" · ").ifBlank { null }
-                            },
-                            details = if (pick.details.isEmpty()) emptyList() else liveEntries.map { details[serviceKey(it.ref)] },
-                        )
-                        entries = liveEntries
-                        if (updated != pick) quickPick = updated
+                                ).joinToString(" · ")
+                            }
+                        }
                     }
                 }
             }
@@ -4000,10 +3976,14 @@ fun main() {
                 when (ref) {
                     REC_BOUQUET -> {
                         quickPick = null
+                        historyLoadGeneration++
+                        showChannelList = true
                         openRecordingsList(fromHistory = true)
                     }
                     LOCAL_REC_BOUQUET -> {
                         quickPick = null
+                        historyLoadGeneration++
+                        showChannelList = true
                         openRecordingsList(local = true, fromHistory = true)
                     }
                     else -> openHistory()
@@ -5586,7 +5566,8 @@ fun main() {
                 if (navigator.isVisible) return handleSettingsKey(key)
                 val historyPick = quickPick?.tag?.startsWith("history-") == true
                 val listContext = !showMenu && !pipPicking &&
-                    (historyPick || (quickPick == null && showChannelList && !isRecordingsBouquet(selectedBouquet?.ref)))
+                    (historyPick || (quickPick == null && showChannelList &&
+                        (historySection == HistorySections.HISTORY || !isRecordingsBouquet(selectedBouquet?.ref))))
                 if (!skipListMapping && listContext) {
                     ListInputMap.parse(config.listInputMap)[key]?.let { return dispatchListAction(it) }
                 }
@@ -5657,9 +5638,10 @@ fun main() {
 
                 if (showChannelList) {
                     val bouquets = listBouquets()
+                    val listChannels = displayedChannels()
                     when (key) {
-                        VirtualRemoteKey.UP -> if (channels.isNotEmpty()) channelListSelected = (channelListSelected - 1 + channels.size) % channels.size
-                        VirtualRemoteKey.DOWN -> if (channels.isNotEmpty()) channelListSelected = (channelListSelected + 1) % channels.size
+                        VirtualRemoteKey.UP -> if (listChannels.isNotEmpty()) channelListSelected = (channelListSelected - 1 + listChannels.size) % listChannels.size
+                        VirtualRemoteKey.DOWN -> if (listChannels.isNotEmpty()) channelListSelected = (channelListSelected + 1) % listChannels.size
                         VirtualRemoteKey.LEFT, VirtualRemoteKey.RIGHT -> {
                             val direction = if (key == VirtualRemoteKey.LEFT) -1 else 1
                             val section = historySection
@@ -5667,13 +5649,15 @@ fun main() {
                                 openHistorySection(HistorySections.next(config.historySectionsOrder, config.historySectionsHidden, section, direction))
                             } else bouquetOffset(bouquets, selectedBouquet, direction)?.let(::selectBouquet)
                         }
-                        VirtualRemoteKey.OK -> channels.getOrNull(channelListSelected)?.let(::activateListRow)
+                        VirtualRemoteKey.OK -> listChannels.getOrNull(channelListSelected)?.let(::activateListRow)
                         VirtualRemoteKey.BACK -> if (selectedBouquet?.ref == REC_BOUQUET && recStack.isNotEmpty() && !pipPicking) {
                             openRecordingDir(Recording(REC_UP, ""))
                         } else {
                             pipPicking = false
                             showChannelList = false
                             historySection = null
+                            onHistoryPlay = null
+                            historyLoadGeneration++
                             bouquetLoadGeneration++
                             busy = false
                         }
@@ -5681,20 +5665,22 @@ fun main() {
                             pipPicking = false
                             showChannelList = false
                             historySection = null
+                            onHistoryPlay = null
+                            historyLoadGeneration++
                             bouquetLoadGeneration++
                             busy = false
                         }
-                        VirtualRemoteKey.INFO, VirtualRemoteKey.GUIDE -> channels.getOrNull(channelListSelected)
+                        VirtualRemoteKey.INFO, VirtualRemoteKey.GUIDE -> listChannels.getOrNull(channelListSelected)
                             ?.takeUnless { it.ref.startsWith(REC_PREFIX) || isRecordingsBouquet(selectedBouquet?.ref) }
                             ?.let { showChannelEpg(it) }
-                        VirtualRemoteKey.CHANNEL_UP -> if (channels.isNotEmpty()) {
+                        VirtualRemoteKey.CHANNEL_UP -> if (listChannels.isNotEmpty()) {
                             channelListSelected = (channelListSelected - 8).coerceAtLeast(0)
                         }
-                        VirtualRemoteKey.CHANNEL_DOWN -> if (channels.isNotEmpty()) {
-                            channelListSelected = (channelListSelected + 8).coerceAtMost(channels.lastIndex)
+                        VirtualRemoteKey.CHANNEL_DOWN -> if (listChannels.isNotEmpty()) {
+                            channelListSelected = (channelListSelected + 8).coerceAtMost(listChannels.lastIndex)
                         }
                         VirtualRemoteKey.MENU -> {
-                            val selected = channels.getOrNull(channelListSelected)
+                            val selected = listChannels.getOrNull(channelListSelected)
                             val row = selected?.let { recRows[it.ref] }
                             val background = selected?.let { channel -> backgroundBuffers.snapshot().firstOrNull { it.first == serviceKey(channel.ref) }?.second }
                             if (selectedBouquet?.ref == LOCAL_REC_BOUQUET && row != null) localRecordingActions(row)
@@ -5834,14 +5820,24 @@ fun main() {
             dispatchListAction = { action ->
                 val pick = quickPick?.takeIf { it.tag?.startsWith("history-") == true }
                 val channel = if (pick != null) pick.iconChannels.getOrNull(pick.selected)
-                    else channels.getOrNull(channelListSelected)
+                    else displayedChannels().getOrNull(channelListSelected)
                 when (action) {
                     ListInputAction.NONE -> true
                     ListInputAction.EVENT -> {
                         if (pick != null) pick.onLongSelect?.invoke(pick.selected)
-                        else if (channel != null) showListChannelEvent(channel, onBack = null, isStillRelevant = {
-                            showChannelList && quickPick == null && channels.getOrNull(channelListSelected)?.ref == channel.ref
-                        })
+                        else if (channel != null) {
+                            val entry = historySection?.takeIf { it == HistorySections.HISTORY }
+                                ?.let { historyEntriesByKey[serviceKey(channel.ref)] }
+                            showListChannelEvent(
+                                channel,
+                                onBack = entry?.let { { openHistory(it.ref) } },
+                                historyBouquet = entry?.bouquet,
+                                isStillRelevant = {
+                                    showChannelList && quickPick == null &&
+                                        displayedChannels().getOrNull(channelListSelected)?.ref == channel.ref
+                                },
+                            )
+                        }
                         true
                     }
                     ListInputAction.EPG -> {
@@ -5862,7 +5858,8 @@ fun main() {
                 else {
                     val historyPick = quickPick?.tag?.startsWith("history-") == true
                     val listContext = !pipPicking &&
-                        (historyPick || (quickPick == null && showChannelList && !isRecordingsBouquet(selectedBouquet?.ref)))
+                        (historyPick || (quickPick == null && showChannelList &&
+                            (historySection == HistorySections.HISTORY || !isRecordingsBouquet(selectedBouquet?.ref))))
                     if (listContext) {
                         val value = if (amount < 0) config.listWheelUp else config.listWheelDown
                         val action = ListInputAction.entries.first { it.name == value }
@@ -5886,7 +5883,7 @@ fun main() {
                     return OkPressContext("quick-pick", pick.tag ?: pick.title, pick.selected)
                 }
                 if (showChannelList) {
-                    val channel = channels.getOrNull(channelListSelected) ?: return null
+                    val channel = displayedChannels().getOrNull(channelListSelected) ?: return null
                     if (channel.ref.startsWith(REC_PREFIX) || isRecordingsBouquet(selectedBouquet?.ref)) return null
                     return OkPressContext("channel:${selectedBouquet?.ref.orEmpty()}", channel.ref, channelListSelected)
                 }
@@ -5911,8 +5908,16 @@ fun main() {
                 when {
                     context.surface == "quick-pick" -> quickPick?.let { it.onLongSelect?.invoke(it.selected) }
                     context.surface.startsWith("channel:") -> {
-                        val channel = channels.getOrNull(channelListSelected) ?: return
-                        showListChannelEvent(channel, null) { okHoldContext() == context }
+                        val channel = displayedChannels().getOrNull(channelListSelected) ?: return
+                        val entry = historySection?.takeIf { it == HistorySections.HISTORY }
+                            ?.let { historyEntriesByKey[serviceKey(channel.ref)] }
+                        showListChannelEvent(
+                            channel,
+                            onBack = entry?.let { { openHistory(it.ref) } },
+                            onPlay = entry?.let { { onHistoryPlay?.invoke(channel) } },
+                            historyBouquet = entry?.bouquet,
+                            isStillRelevant = { okHoldContext() == context },
+                        )
                     }
                     else -> longOk()
                 }
@@ -6456,15 +6461,41 @@ fun main() {
                 ChannelListDialog(
                     bouquet = selectedBouquet,
                     bouquets = listBouquets(),
-                    channels = channels,
+                    channels = displayedChannels(),
                     selected = channelListSelected,
-                    nowEvents = nowEvents,
+                    nowEvents = displayedNowEvents(),
                     busy = busy,
                     fontScale = config.uiListFont / 100f,
-                    onClose = { pipPicking = false; showChannelList = false; historySection = null; bouquetLoadGeneration++; busy = false },
+                    onClose = {
+                        pipPicking = false
+                        showChannelList = false
+                        historySection = null
+                        onHistoryPlay = null
+                        historyLoadGeneration++
+                        bouquetLoadGeneration++
+                        busy = false
+                    },
                     onSelectedChange = { channelListSelected = it },
                     onBouquetSelected = ::selectBouquet,
                     onPlay = ::activateListRow,
+                    onLongSelect = if (historySection == HistorySections.HISTORY) {
+                        { channel ->
+                            val entry = historyEntriesByKey[serviceKey(channel.ref)]
+                            if (entry != null) {
+                                showListChannelEvent(
+                                    channel,
+                                    onBack = { openHistory(entry.ref) },
+                                    onPlay = { onHistoryPlay?.invoke(channel) },
+                                    historyBouquet = entry.bouquet,
+                                    isStillRelevant = {
+                                        showChannelList && historySection == HistorySections.HISTORY &&
+                                            displayedChannels().getOrNull(channelListSelected)?.ref == channel.ref
+                                    },
+                                )
+                            }
+                        }
+                    } else null,
+                    rowSubtitles = if (historySection == HistorySections.HISTORY) historySubtitles else emptyMap(),
                     piconFor = { piconVersion; Picons.image(it) },
                     piconStyle = piconStyle(config),
                     iconScale = config.uiListIcon / 100f,

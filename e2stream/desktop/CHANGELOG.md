@@ -3,6 +3,11 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.12
+
+- Ujednolicono okno Historii i nagrań: mają ten sam rozmiar, stały układ oraz przyciski na dole.
+- Przełączanie między Historią, nagraniami dekodera i nagraniami lokalnymi zmienia zawartość istniejącego okna, bez zamykania i ponownego otwierania.
+
 ## 0.7.11
 
 - Kolejność i widoczność bukietów oraz numeracja kanałów dekodera, Auto, 100 i 1000; wyszukiwanie numerów w widocznych bukietach.
