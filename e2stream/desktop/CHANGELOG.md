@@ -3,6 +3,10 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.14
+
+- Wskazówki w oknie EPG informują o przewijaniu opisu tylko wtedy, gdy opis nie mieści się w oknie; nawigacja akcji jest pokazywana, gdy dostępnych jest kilka akcji.
+
 ## 0.7.13
 
 - Przeniesiono belkę nawigacji nad listę: położenie jest takie samo w liście kanałów i Historii.

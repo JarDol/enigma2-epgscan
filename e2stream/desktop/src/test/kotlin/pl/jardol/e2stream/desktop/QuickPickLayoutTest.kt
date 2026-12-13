@@ -32,4 +32,15 @@ class QuickPickLayoutTest {
         val confirmation = pick(listOf("Yes", "No"), "Recording name")
         assertEquals(640f, quickPickWidth(confirmation, 100f, listOf(30f, 30f)))
     }
+
+    @Test
+    fun eventDialogHintsAppearOnlyForScrollableDescriptions() {
+        assertEquals(null, eventDialogHint(scrollable = false, wrapOptions = true, optionCount = 5))
+        assertEquals("↑ ↓ przewijanie opisu", eventDialogHint(scrollable = true, wrapOptions = false, optionCount = 5))
+        assertEquals("↑ ↓ przewijanie opisu", eventDialogHint(scrollable = true, wrapOptions = true, optionCount = 1))
+        assertEquals(
+            "← → wybór akcji  •  ↑ ↓ przewijanie opisu",
+            eventDialogHint(scrollable = true, wrapOptions = true, optionCount = 2),
+        )
+    }
 }

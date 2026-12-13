@@ -803,6 +803,15 @@ internal data class QuickPick(
     val onSelect: (Int) -> Unit,
 )
 
+internal fun eventDialogHint(scrollable: Boolean, wrapOptions: Boolean, optionCount: Int): String? {
+    if (!scrollable) return null
+    val parts = buildList {
+        if (wrapOptions && optionCount > 1) add("← → wybór akcji")
+        add("↑ ↓ przewijanie opisu")
+    }
+    return parts.joinToString("  •  ")
+}
+
 internal fun quickPickWidth(pick: QuickPick, titleWidth: Float, optionWidths: List<Float>): Float {
     val scale = pick.fontScale.coerceIn(0.7f, 1.6f)
     val detailedList = pick.subtitles.isNotEmpty() || pick.details.isNotEmpty() || pick.headers.isNotEmpty()
@@ -892,9 +901,13 @@ internal fun QuickPickDialog(
                         Text(pick.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = colors.primary)
                         BackButton(onClick = onClose)
                     }
-                    if (pick.eventScroll != null) {
+                    eventDialogHint(
+                        scrollable = pick.eventScroll?.maxValue?.let { it > 0 } == true,
+                        wrapOptions = pick.wrapOptions,
+                        optionCount = pick.options.size,
+                    )?.let { hint ->
                         Text(
-                            if (pick.wrapOptions) "← → wybór akcji  •  ↑ ↓ przewijanie opisu" else "↑ ↓ przewijanie opisu",
+                            hint,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
