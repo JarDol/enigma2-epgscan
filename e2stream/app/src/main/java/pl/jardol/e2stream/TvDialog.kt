@@ -579,7 +579,32 @@ object TvDialog {
                     else -> false
                 }
             }) { ctx, _ ->
-            scrollText(ctx, message, 18f).apply { tag = "dialog-scroll" }
+            scrollText(ctx, message, 18f).apply {
+                tag = "dialog-scroll"
+                if (!hint.isNullOrBlank()) {
+                    val scroll = this
+                    scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                        override fun onLayoutChange(
+                            view: View, left: Int, top: Int, right: Int, bottom: Int,
+                            oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
+                        ) {
+                            if (scroll.height <= 0) return
+                            val contentHeight = scroll.getChildAt(0)?.height ?: 0
+                            if (contentHeight > scroll.height) {
+                                val controls = buildList {
+                                    if (chips.size > 1) add(a.getString(R.string.dialog_hint_options))
+                                    add(a.getString(R.string.dialog_hint_scroll))
+                                }
+                                val hintView = scroll.rootView.findViewWithTag<TextView>("hint")
+                                if (hintView != null) {
+                                    hintView.text = (controls + hint).joinToString("  •  ")
+                                }
+                            }
+                            scroll.removeOnLayoutChangeListener(this)
+                        }
+                    })
+                }
+            }
         }
     }
 

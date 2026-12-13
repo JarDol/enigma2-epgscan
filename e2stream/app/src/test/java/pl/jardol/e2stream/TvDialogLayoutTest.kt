@@ -59,7 +59,7 @@ class TvDialogLayoutTest {
         val activity = controller.get()
         val dialog = TvDialog.confirm(
             activity, "Długi opis", "Opis do przewijania. ".repeat(300),
-            listOf(TvDialog.Btn("Anuluj"), TvDialog.Btn("OK")), timeoutSec = 0,
+            listOf(TvDialog.Btn("Anuluj"), TvDialog.Btn("OK")), timeoutSec = 0, onBack = {},
         )
         try {
             shadowOf(Looper.getMainLooper()).idle()
@@ -67,6 +67,15 @@ class TvDialogLayoutTest {
             val first = decor.findViewWithTag<Button>("chip_0")
             val second = decor.findViewWithTag<Button>("chip_1")
             val scroll = decor.findViewWithTag<ScrollView>("dialog-scroll")
+            val hint = decor.findViewWithTag<TextView>("hint")
+            assertEquals(
+                listOf(
+                    activity.getString(R.string.dialog_hint_options),
+                    activity.getString(R.string.dialog_hint_scroll),
+                    activity.getString(R.string.epg_hint_actions),
+                ).joinToString("  •  "),
+                hint.text.toString(),
+            )
             scroll.measure(
                 View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(220, View.MeasureSpec.EXACTLY),
@@ -90,6 +99,42 @@ class TvDialogLayoutTest {
             assertTrue(second.hasFocus())
         } finally {
             dialog.dismiss()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun longSingleActionShowsScrollHintWithoutOptionsAndShortTextKeepsOldHint() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val longDialog = TvDialog.confirm(
+            activity, "Długi opis", "Opis do przewijania. ".repeat(300),
+            listOf(TvDialog.Btn("OK")), timeoutSec = 0, onBack = {},
+        )
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val decor = longDialog.window!!.decorView
+            val hint = decor.findViewWithTag<TextView>("hint").text.toString()
+            assertTrue(hint.startsWith(activity.getString(R.string.dialog_hint_scroll)))
+            assertTrue(hint.endsWith(activity.getString(R.string.epg_hint_actions)))
+            assertFalse(hint.contains(activity.getString(R.string.dialog_hint_options)))
+        } finally {
+            longDialog.dismiss()
+        }
+
+        val shortDialog = TvDialog.confirm(
+            activity, "Krótki komunikat", "Tekst.",
+            listOf(TvDialog.Btn("Anuluj"), TvDialog.Btn("OK")),
+            timeoutSec = 0, hintOverride = "Dotychczasowa podpowiedź",
+        )
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(
+                "Dotychczasowa podpowiedź",
+                shortDialog.window!!.decorView.findViewWithTag<TextView>("hint").text.toString(),
+            )
+        } finally {
+            shortDialog.dismiss()
             controller.destroy()
         }
     }
