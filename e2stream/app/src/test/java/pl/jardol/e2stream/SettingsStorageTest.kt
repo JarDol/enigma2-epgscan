@@ -229,6 +229,17 @@ class SettingsStorageTest {
     }
 
     @Test
+    fun selectingExternalTimeshiftStorageRevokesDeviceStoragePermission() {
+        prefs.tsInternalOk = true
+        val path = activity.cacheDir.resolve("selected-usb").absolutePath
+        SettingsActivity::class.java.getDeclaredMethod("setTsDir", String::class.java, String::class.java)
+            .apply { isAccessible = true }
+            .invoke(activity, path, "USB")
+        assertEquals(path, prefs.tsDir)
+        assertFalse(prefs.tsInternalOk)
+    }
+
+    @Test
     fun writeBatchOptionRequiresSelectedMediumAndBufferPlayback() {
         prefs.tsInternalOk = true
         prefs.bufPlay = true

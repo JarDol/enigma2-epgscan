@@ -1276,12 +1276,12 @@ class TimeshiftBuffer(
         } catch (_: Exception) { false }
 
         /**
-         * Katalog bufora: wybrany nośnik, jeśli jest dostępny; pamięć urządzenia tylko za zgodą
-         * (zapis ciągły zużywa pamięć flash). Null — timeshift niedostępny (np. odłączony dysk USB).
+         * Używa wyłącznie wybranego nośnika. Pamięć urządzenia jest dostępna tylko po jej jawnym
+         * wybraniu, ponieważ ciągły zapis timeshiftu zużywa pamięć flash.
          */
         fun dir(ctx: Context, prefs: Prefs): File? {
             val p = prefs.tsDir
-            if (p.isNotBlank() && available(p)) return File(p, "timeshift")
+            if (p.isNotBlank()) return if (available(p)) File(p, "timeshift") else null
             return if (prefs.tsInternalOk) File(internalBase(ctx), "timeshift") else null
         }
 

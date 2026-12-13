@@ -1559,6 +1559,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun setTsDir(path: String, name: String) {
+        if (path.isNotBlank()) p.tsInternalOk = false
         p.setTimeshiftStorage(path, name)
         val fit = tsFit()
         val rec = TimeshiftBuffer.recommended(fit, tsUsb())

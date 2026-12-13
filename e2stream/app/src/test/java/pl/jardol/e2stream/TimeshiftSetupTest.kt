@@ -187,17 +187,15 @@ class TimeshiftSetupTest {
     }
 
     @Test
-    fun unavailableDiskAllowsExistingDeviceStorageFallback() {
+    fun unavailableSelectedDiskNeverFallsBackToDeviceStorage() {
         prefs.tsDir = activity.cacheDir.resolve("not-a-directory").apply { writeText("test") }.absolutePath
         prefs.tsInternalOk = true
         prefs.tsMin = 15
+        assertNull(TimeshiftBuffer.dir(activity, prefs))
         longOk()
         assertEquals(activity.getString(R.string.player_ts_setup_disk_unavailable), dialogMessage())
-        val proceed = ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag<Button>("chip_1")
-        assertEquals(activity.getString(R.string.message_continue), proceed.text.toString())
-        proceed.performClick()
-        assertEquals(activity.getString(R.string.player_ts_live_empty),
-            activity.findViewById<TextView>(R.id.bannerNow).text.toString())
+        val close = ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag<Button>("chip_1")
+        assertEquals(activity.getString(R.string.message_close), close.text.toString())
     }
 
     @Test

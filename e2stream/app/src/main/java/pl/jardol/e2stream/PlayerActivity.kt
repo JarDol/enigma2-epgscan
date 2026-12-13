@@ -7044,9 +7044,7 @@ class PlayerActivity : Activity() {
                     val buttons = mutableListOf(
                         TvDialog.Btn(getString(R.string.message_settings)) { openSettings(focusTimeshift = true) },
                     )
-                    if (diskUnavailable && prefs.tsMin > 0 && prefs.tsInternalOk) {
-                        buttons += TvDialog.Btn(getString(R.string.message_continue)) { openTimeshiftControls() }
-                    } else buttons += TvDialog.Btn(getString(R.string.message_close))
+                    buttons += TvDialog.Btn(getString(R.string.message_close))
                     TvDialog.confirm(this, getString(R.string.setting_timeshift), message, buttons)
                 } else openTimeshiftControls()
             } else showQuickMenu()

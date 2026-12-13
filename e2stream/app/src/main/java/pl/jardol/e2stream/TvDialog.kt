@@ -563,8 +563,23 @@ object TvDialog {
             else -> a.getString(R.string.dialog_hint_choose_cancel)
         }
         return panel(a, title, hint, chips, widthFrac = 0.6f, cancelable = cancelable, onBack = onBack,
-            focusChip = true, timeoutSec = timeoutSec ?: Prefs(a).confirmDialogSec, onTimeout = onTimeout) { ctx, _ ->
-            scrollText(ctx, message, 18f)
+            focusChip = true, timeoutSec = timeoutSec ?: Prefs(a).confirmDialogSec, onTimeout = onTimeout,
+            onKey = { dlg, event ->
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        val scroll = dlg.window?.decorView?.findViewWithTag<ScrollView>("dialog-scroll")
+                        if (scroll == null) false else {
+                            val step = (scroll.height * 2) / 3
+                            if (step > 0) scroll.scrollBy(
+                                0, if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) step else -step,
+                            )
+                            true
+                        }
+                    }
+                    else -> false
+                }
+            }) { ctx, _ ->
+            scrollText(ctx, message, 18f).apply { tag = "dialog-scroll" }
         }
     }
 

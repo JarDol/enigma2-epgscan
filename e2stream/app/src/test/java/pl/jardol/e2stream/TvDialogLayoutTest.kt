@@ -4,11 +4,13 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSettings
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class, qualifiers = "w1280dp-h720dp-land-mdpi")
@@ -47,6 +50,47 @@ class TvDialogLayoutTest {
         }
         for ((left, right) in buttons.zipWithNext()) {
             assertTrue("Overlapping buttons", left.bottom <= right.top || left.right <= right.left)
+        }
+    }
+
+    @Test
+    fun confirmScrollsTextWithoutMovingButtonFocusAndKeepsHorizontalActionNavigation() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val dialog = TvDialog.confirm(
+            activity, "Długi opis", "Opis do przewijania. ".repeat(300),
+            listOf(TvDialog.Btn("Anuluj"), TvDialog.Btn("OK")), timeoutSec = 0,
+        )
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val decor = dialog.window!!.decorView
+            val first = decor.findViewWithTag<Button>("chip_0")
+            val second = decor.findViewWithTag<Button>("chip_1")
+            val scroll = decor.findViewWithTag<ScrollView>("dialog-scroll")
+            scroll.measure(
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(220, View.MeasureSpec.EXACTLY),
+            )
+            scroll.layout(0, 0, scroll.measuredWidth, scroll.measuredHeight)
+            assertTrue(scroll.getChildAt(0).height > scroll.height)
+            assertTrue(first.requestFocusFromTouch())
+
+            assertTrue(dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
+            shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+            assertTrue("Down should scroll the message", scroll.scrollY > 0)
+            assertTrue("Scrolling must not steal focus from the selected action", first.hasFocus())
+
+            assertTrue(dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)))
+            shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+            assertEquals(0, scroll.scrollY)
+            assertTrue(first.hasFocus())
+
+            assertEquals(second, first.focusSearch(View.FOCUS_RIGHT))
+            assertTrue(second.requestFocusFromTouch())
+            assertTrue(second.hasFocus())
+        } finally {
+            dialog.dismiss()
+            controller.destroy()
         }
     }
 
