@@ -192,6 +192,7 @@
     <string name="dialog_hint_choose">OK wybierz</string>
     <string name="dialog_hint_options">◀ ▶ opcje</string>
     <string name="dialog_hint_scroll">▲ ▼ opis</string>
+    <string name="dialog_close_back">Zamknij</string>
     <string name="player_bgrec_title">Nagraj bufor: %1$s</string>
     <string name="player_bg_menu">Buforowane kanały</string>
     <string name="player_bg_span">w buforze %1$s</string>

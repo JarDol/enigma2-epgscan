@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
@@ -34,6 +35,16 @@ object TvDialog {
     const val BLUE = 0xFF4FC3F7.toInt()
     const val GREY = 0xFFB0BEC5.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
+
+    /** Tag małego przycisku „↩” (zamknięcie jak WSTECZ). */
+    const val BACK_TAG = "chip_back"
+
+    /** Po otwarciu okna OK jest ignorowane przez ten czas (drgania/podwójne OK z pilota). */
+    const val OK_GUARD_MS = 400L
+
+    /** OK uruchamia akcję tylko, gdy naciśnięto je po otwarciu okna i po czasie ochronnym. */
+    internal fun okStartsFresh(e: KeyEvent, openedAt: Long): Boolean =
+        e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && e.downTime >= openedAt + OK_GUARD_MS
 
     class Btn(val label: String, val closeOnClick: Boolean, val onClick: () -> Unit) {
         constructor(label: String, onClick: () -> Unit = {}) : this(label, true, onClick)
@@ -215,8 +226,25 @@ object TvDialog {
                 }
                 if (first == null) first = this
             }
+        // mały „↩” (jak WSTECZ) na początku przycisków — bezpieczny fokus startowy w oknach akcji
+        val backButton = if (focusChip && cancelable && (chips.isNotEmpty() || chips2.isNotEmpty())) {
+            Button(ctx, null, 0, if (wrapChips) R.style.TvDialogActionButton else R.style.TvDialogButton).apply {
+                text = "↩"
+                tag = BACK_TAG
+                contentDescription = ctx.getString(R.string.dialog_close_back)
+                isFocusable = true
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(ctx, 16), paddingTop, dp(ctx, 16), paddingBottom)
+                setOnClickListener { dlg.cancel() }
+                first = this
+            }
+        } else null
         if (wrapChips && (chips.isNotEmpty() || chips2.isNotEmpty())) {
             val bar = WrappingButtonBar(ctx).apply { setPadding(0, dp(ctx, 12), 0, 0) }
+            backButton?.let {
+                bar.addView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
             val actions = chips.mapIndexed { i, b -> "chip_$i" to b } +
                 chips2.mapIndexed { i, b -> "chip2_$i" to b }
             for ((tag, action) in actions) {
@@ -231,6 +259,7 @@ object TvDialog {
                 gravity = Gravity.END
                 setPadding(0, dp(ctx, 12), 0, 0)
             }
+            backButton?.let { bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
             for ((index, b) in chips.withIndex()) {
                 val btn = button(b, "chip_$index")
                 val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -244,6 +273,9 @@ object TvDialog {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
                 setPadding(0, dp(ctx, 8), 0, 0)
+            }
+            if (chips.isEmpty()) backButton?.let {
+                bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             for ((index, b) in chips2.withIndex()) {
                 val btn = button(b, "chip2_$index")
@@ -269,8 +301,25 @@ object TvDialog {
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         open += dlg
         lastShown = java.lang.ref.WeakReference(dlg)
-        dlg.setOnDismissListener { open -= dlg }
-        dlg.setOnKeyListener { _, _, e ->
+        val openedAt = SystemClock.uptimeMillis()
+        var okArmed = false
+        val longOk = LongOk({ Prefs(a).okLongMs.toLong() })
+        dlg.setOnDismissListener { open -= dlg; longOk.cancel() }
+        dlg.setOnKeyListener { _, code, e ->
+            if (LongOk.isOk(code)) {
+                if (!okArmed) {
+                    // OK trzymane przy otwarciu okna albo „podwójne” zaraz po nim nie uruchamia akcji
+                    if (!okStartsFresh(e, openedAt)) return@setOnKeyListener true
+                    okArmed = true
+                }
+                val listView = dlg.currentFocus as? ListView
+                if (listView != null && listView.isLongClickable && listView.onItemLongClickListener != null) {
+                    if (e.action == KeyEvent.ACTION_DOWN) onInput?.invoke()
+                    return@setOnKeyListener longOk.onKey(e,
+                        onShort = { LongOk.clickSelected(listView) },
+                        onLong = { LongOk.longClickSelected(listView) })
+                }
+            } else if (e.action == KeyEvent.ACTION_DOWN) okArmed = true
             if (e.action != KeyEvent.ACTION_DOWN) false
             else {
                 onInput?.invoke()
@@ -591,8 +640,9 @@ object TvDialog {
                             if (scroll.height <= 0) return
                             val contentHeight = scroll.getChildAt(0)?.height ?: 0
                             if (contentHeight > scroll.height) {
+                                val buttons = chips.size + if (cancelable) 1 else 0
                                 val controls = buildList {
-                                    if (chips.size > 1) add(a.getString(R.string.dialog_hint_options))
+                                    if (buttons > 1) add(a.getString(R.string.dialog_hint_options))
                                     add(a.getString(R.string.dialog_hint_scroll))
                                 }
                                 val hintView = scroll.rootView.findViewWithTag<TextView>("hint")

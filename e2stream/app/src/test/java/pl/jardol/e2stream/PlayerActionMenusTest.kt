@@ -1237,12 +1237,12 @@ class PlayerActionMenusTest {
         val dialog = TvDialog.confirm(activity, "Start REC", "Record this buffer?",
             listOf(TvDialog.Btn("Start REC") { actions++ }), timeoutSec = 0)
         val view = dialog.window!!.decorView
-        val action = view.findViewWithTag<Button>("chip_0")
+        val back = view.findViewWithTag<Button>(TvDialog.BACK_TAG)
         val hint = view.findViewWithTag<TextView>("hint")
         assertEquals(listOf("Start REC"), chips())
-        assertTrue(action.hasFocus())
+        assertTrue("Safe ↩ starts focused instead of the action", back.hasFocus())
         assertEquals(activity.getString(R.string.dialog_hint_confirm_cancel), hint.text.toString())
-        dialog.onBackPressed()
+        back.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(dialog.isShowing)
         assertEquals(0, actions)

@@ -282,6 +282,12 @@ class SettingsActivity : Activity() {
         Item.Action(getString(R.string.setting_list_key_mapping)) { showListKeyMap() },
         Item.Action(getString(R.string.setting_map_ok_and_arrows_without_banner)) { showNavigationMap(false) },
         Item.Action(getString(R.string.setting_map_ok_and_arrows_with_channel_banner)) { showNavigationMap(true) },
+        Item.Action(getString(R.string.setting_ok_long_press), { okLongLabel(p.okLongMs) }) {
+            val o = LongOk.CHOICES_MS
+            TvDialog.single(this, getString(R.string.setting_ok_long_press), o.map { okLongLabel(it) }, o.indexOf(p.okLongMs).coerceAtLeast(0)) { w ->
+                p.okLongMs = o[w]; markChanged("długie OK = ${o[w]} ms"); items = buildItems(); refresh()
+            }
+        },
         Item.Action(getString(R.string.setting_sleep_timer), { sleepLabel(p.sleepHours) }) {
             val o = listOf(0) + Prefs.SLEEP_HOURS
             TvDialog.single(this, getString(R.string.setting_sleep_timer), o.map { sleepLabel(it) }, o.indexOf(p.sleepHours).coerceAtLeast(0)) { w ->
@@ -1218,6 +1224,12 @@ class SettingsActivity : Activity() {
     })
 
     private fun sleepLabel(h: Int) = if (h <= 0) getString(R.string.sleep_timer_off) else getString(R.string.sleep_timer_hours, h)
+
+    private fun okLongLabel(ms: Int): String {
+        val seconds = String.format(java.util.Locale.getDefault(), "%.1f", ms / 1000.0)
+        val label = getString(R.string.setting_ok_long_press_value, seconds)
+        return if (ms == LongOk.DEFAULT_MS) getString(R.string.setting_ok_long_press_default, label) else label
+    }
 
     private fun markChanged(what: String) {
         changed = true

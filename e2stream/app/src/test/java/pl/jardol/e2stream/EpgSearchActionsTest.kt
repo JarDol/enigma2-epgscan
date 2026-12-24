@@ -282,7 +282,9 @@ class EpgSearchActionsTest {
         val bar = first.parent as ViewGroup
         val root = bar.parent as View
         val buttons = (0 until bar.childCount).map { bar.getChildAt(it) as Button }
-        assertEquals(7, buttons.size)
+        assertEquals(8, buttons.size)
+        assertEquals(TvDialog.BACK_TAG, buttons.first().tag)
+        assertTrue(buttons.first().hasFocus())
 
         fun layout(width: Int) {
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),

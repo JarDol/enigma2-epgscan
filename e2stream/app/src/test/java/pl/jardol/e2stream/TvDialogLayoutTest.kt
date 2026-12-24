@@ -104,7 +104,7 @@ class TvDialogLayoutTest {
     }
 
     @Test
-    fun longSingleActionShowsScrollHintWithoutOptionsAndShortTextKeepsOldHint() {
+    fun longSingleActionCountsSafeBackButtonAsOptionAndShortTextKeepsOldHint() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val longDialog = TvDialog.confirm(
@@ -115,11 +115,31 @@ class TvDialogLayoutTest {
             shadowOf(Looper.getMainLooper()).idle()
             val decor = longDialog.window!!.decorView
             val hint = decor.findViewWithTag<TextView>("hint").text.toString()
-            assertTrue(hint.startsWith(activity.getString(R.string.dialog_hint_scroll)))
-            assertTrue(hint.endsWith(activity.getString(R.string.epg_hint_actions)))
-            assertFalse(hint.contains(activity.getString(R.string.dialog_hint_options)))
+            assertEquals(
+                listOf(
+                    activity.getString(R.string.dialog_hint_options),
+                    activity.getString(R.string.dialog_hint_scroll),
+                    activity.getString(R.string.epg_hint_actions),
+                ).joinToString("  •  "),
+                hint,
+            )
         } finally {
             longDialog.dismiss()
+        }
+
+        val singleDialog = TvDialog.confirm(
+            activity, "Długi opis", "Opis do przewijania. ".repeat(300),
+            listOf(TvDialog.Btn("OK")), cancelable = false, timeoutSec = 0,
+        )
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val decor = singleDialog.window!!.decorView
+            assertEquals(null, decor.findViewWithTag<Button>(TvDialog.BACK_TAG))
+            val hint = decor.findViewWithTag<TextView>("hint").text.toString()
+            assertTrue(hint.startsWith(activity.getString(R.string.dialog_hint_scroll)))
+            assertFalse(hint.contains(activity.getString(R.string.dialog_hint_options)))
+        } finally {
+            singleDialog.dismiss()
         }
 
         val shortDialog = TvDialog.confirm(
@@ -137,6 +157,94 @@ class TvDialogLayoutTest {
             shortDialog.dismiss()
             controller.destroy()
         }
+    }
+
+    @Test
+    fun okHeldFromBeforeOpeningOrBouncingRightAfterItDoesNotTriggerActions() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val heldSince = android.os.SystemClock.uptimeMillis()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        var clicked = 0
+        val dialog = TvDialog.confirm(activity, "Akcje", "Tekst.",
+            listOf(TvDialog.Btn("Akcja") { clicked++ }), timeoutSec = 0)
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val decor = dialog.window!!.decorView
+            val action = decor.findViewWithTag<Button>("chip_0")
+            assertTrue(action.requestFocusFromTouch())
+            fun press(downTime: Long) {
+                val now = android.os.SystemClock.uptimeMillis()
+                dialog.dispatchKeyEvent(KeyEvent(downTime, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+                dialog.dispatchKeyEvent(KeyEvent(downTime, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1))
+                dialog.dispatchKeyEvent(KeyEvent(downTime, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            press(heldSince)
+            press(android.os.SystemClock.uptimeMillis())
+            assertEquals("OK from before opening or within the guard must be ignored", 0, clicked)
+            assertTrue(dialog.isShowing)
+
+            shadowOf(Looper.getMainLooper()).idleFor(TvDialog.OK_GUARD_MS, TimeUnit.MILLISECONDS)
+            press(android.os.SystemClock.uptimeMillis())
+            assertEquals(1, clicked)
+        } finally {
+            dialog.dismiss()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun dialogListUsesConfiguredLongOkTime() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        Prefs(activity).okLongMs = 1500
+        // pilot: tryb bez dotyku (jak na telewizorze), lista ma zaznaczony wiersz
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val picked = mutableListOf<String>()
+        val dialog = TvDialog.list(activity, "Lista", listOf(TvDialog.Item("A"), TvDialog.Item("B")), selected = 0,
+            onLongPick = { picked += "long$it"; true }) { picked += "short$it" }
+        try {
+            shadowOf(Looper.getMainLooper()).idleFor(TvDialog.OK_GUARD_MS, TimeUnit.MILLISECONDS)
+            val list = findListView(dialog.window!!.decorView)!!
+            assertTrue(list.requestFocus())
+            assertEquals(list, dialog.currentFocus)
+            assertEquals(0, list.selectedItemPosition)
+            val down = android.os.SystemClock.uptimeMillis()
+            dialog.dispatchKeyEvent(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            shadowOf(Looper.getMainLooper()).idleFor(1000, TimeUnit.MILLISECONDS)
+            assertTrue("Below the configured time nothing happens yet", picked.isEmpty())
+            shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+            assertEquals(listOf("long0"), picked)
+            dialog.dispatchKeyEvent(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Releasing after a long press must not also pick", listOf("long0"), picked)
+        } finally {
+            dialog.dismiss()
+        }
+
+        picked.clear()
+        val shortDialog = TvDialog.list(activity, "Lista", listOf(TvDialog.Item("A"), TvDialog.Item("B")), selected = 1,
+            onLongPick = { picked += "long$it"; true }) { picked += "short$it" }
+        try {
+            shadowOf(Looper.getMainLooper()).idleFor(TvDialog.OK_GUARD_MS, TimeUnit.MILLISECONDS)
+            assertTrue(findListView(shortDialog.window!!.decorView)!!.requestFocus())
+            val down = android.os.SystemClock.uptimeMillis()
+            shortDialog.dispatchKeyEvent(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+            shortDialog.dispatchKeyEvent(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            shadowOf(Looper.getMainLooper()).idleFor(2000, TimeUnit.MILLISECONDS)
+            assertEquals(listOf("short1"), picked)
+        } finally {
+            shortDialog.dismiss()
+            controller.destroy()
+        }
+    }
+
+    private fun findListView(v: View): ListView? {
+        if (v is ListView) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findListView(v.getChildAt(i))?.let { return it }
+        return null
     }
 
     @Test
@@ -165,12 +273,13 @@ class TvDialogLayoutTest {
                     val first = dialog.window!!.decorView.findViewWithTag<Button>("chip_0")
                     val bar = first.parent as ViewGroup
                     val buttons = (0 until bar.childCount).map { bar.getChildAt(it) as Button }
-                    layoutActions(bar, 720)
+                    assertEquals(TvDialog.BACK_TAG, buttons.first().tag)
+                    layoutActions(bar, 800)
                     assertEquals(1, buttons.map { it.top }.distinct().size)
                     assertReadable(bar, buttons)
                     assertTrue(first.requestFocusFromTouch())
                     assertTrue(first.hasFocus())
-                    assertEquals(buttons[1], first.focusSearch(View.FOCUS_RIGHT))
+                    assertEquals(buttons[buttons.indexOf(first) + 1], first.focusSearch(View.FOCUS_RIGHT))
                     assertTrue(buttons.last().requestFocusFromTouch())
                     buttons.forEach { it.textSize = 30f }
                     layoutActions(bar, 720)

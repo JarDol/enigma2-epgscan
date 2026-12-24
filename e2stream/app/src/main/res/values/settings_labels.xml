@@ -73,6 +73,9 @@
     <string name="setting_list_key_mapping">Mapowanie klawiszy — lista i historia</string>
     <string name="setting_map_ok_and_arrows_without_banner" formatted="false">Mapowanie OK i strzałek — bez paska</string>
     <string name="setting_map_ok_and_arrows_with_channel_banner" formatted="false">Mapowanie OK i strzałek — z paskiem kanału</string>
+    <string name="setting_ok_long_press">Czas długiego OK</string>
+    <string name="setting_ok_long_press_value">%1$s s</string>
+    <string name="setting_ok_long_press_default">%1$s (domyślnie)</string>
     <string name="setting_resume_last_channel_on_startup" formatted="false">Po uruchomieniu wróć do ostatniego kanału</string>
     <string name="setting_switch_to_channel_on_startup" formatted="false">Po uruchomieniu przełącz na kanał</string>
     <string name="setting_wake_tv_for_scheduled_switches_experimental" formatted="false">Budź TV dla harmonogramu (eksperymentalne)</string>

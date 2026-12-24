@@ -54,9 +54,10 @@ class TimeshiftSetupTest {
     }
 
     private fun longOk() {
-        assertTrue(activity.onKeyLongPress(
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
-        ))
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, down))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(prefs.okLongMs.toLong()))
+        assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.changeAction(down, KeyEvent.ACTION_UP)))
     }
 
     private fun dialogMessage(): String =
@@ -344,5 +345,24 @@ class TimeshiftSetupTest {
         longOk()
         assertTrue(ShadowDialog.getLatestDialog().isShowing)
         assertNull(ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag<View>("dialog-message"))
+    }
+
+    @Test
+    fun longOkOnBarWaitsForConfiguredTimeAndShortOkDoesNotOpenMenu() {
+        activity.findViewById<View>(R.id.banner).visibility = View.GONE
+        prefs.okLongMs = 1500
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, down))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+        assertNull("Menu must not open before the configured long-OK time", TvDialog.top())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertNotNull(TvDialog.top())
+        TvDialog.dismissAll()
+
+        assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, down))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.changeAction(down, KeyEvent.ACTION_UP)))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000))
+        assertNull("Short OK must not open the long-OK menu", TvDialog.top())
     }
 }

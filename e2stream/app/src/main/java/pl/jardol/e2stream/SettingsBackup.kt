@@ -51,7 +51,7 @@ internal object SettingsBackup {
         "wakeForZap" to p.wakeForZap, "wakeZapMonitorSeconds" to p.wakeZapMonitorSeconds,
         "wakeOverlayPosition" to p.wakeOverlayPosition,
         "zapHistoryDays" to p.zapHistoryDays,
-        "invertUpDown" to p.invertUpDown, "bannerSec" to p.bannerSec, "tsBannerSec" to p.tsBannerSec,
+        "invertUpDown" to p.invertUpDown, "okLongMs" to p.okLongMs, "bannerSec" to p.bannerSec, "tsBannerSec" to p.tsBannerSec,
         "messageBar" to p.messageBar, "messageBarSec" to p.messageBarSec,
         "channelListSec" to p.channelListSec, "epgEventSec" to p.actionDialogSec,
         "confirmDialogSec" to p.confirmDialogSec, "epgChannelSec" to p.epgChannelSec,

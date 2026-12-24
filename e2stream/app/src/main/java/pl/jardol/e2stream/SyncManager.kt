@@ -35,7 +35,7 @@ object SyncManager {
         "tunneling", "engine", "vlcDeint", "vlcHw", "vlcHwMode", "vlcChroma", "uiListFont", "uiListIcon", "uiEpgFont", "uiBannerFont", "uiBannerIcon", "watchdog", "stallSec", "bufferMs", "rebufferMs", "cushionSlow", "afrMode", "dropRestart",
         "audioLang", "preferAc3",
         "logFtp", "ftpUser", "ftpPass", "ftpDir", "saveTs", "tsRingMb", "tsFtp", "cleanTs", "tsWriteBatchBytes",
-        "hiddenBouquets", "bouquetOrder", "historySectionsHidden", "historySectionsOrder", "historyLimit", "channelNumbering", "pin", "pinMin", "invertUpDown", "bannerSec", "tsBannerSec", "messageBar", "messageBarSec",
+        "hiddenBouquets", "bouquetOrder", "historySectionsHidden", "historySectionsOrder", "historyLimit", "channelNumbering", "pin", "pinMin", "invertUpDown", "okLongMs", "bannerSec", "tsBannerSec", "messageBar", "messageBarSec",
         "channelListSec", "epgEventSec", "confirmDialogSec", "epgChannelSec", "epgMultiSec", "infoDialogSec", "hideInfoDialogs", "resumeLast",
         "startBouquet", "startChannel", "startChannelName", "autoUpdate", "updateMode", "keyMap", "keyMapNoBanner", "keyMapBanner", "listKeyMap",
         "epgDaily", "epgFetch", "epgHour", "epgDays", "epgUpdateMode", "picons", "missingPiconLogo", "piconDir", "showStats",
@@ -52,7 +52,7 @@ object SyncManager {
         "uiListFont", "uiListIcon", "uiEpgFont", "uiBannerFont", "uiBannerIcon",
         "bufferMs", "rebufferMs", "cushionSlow", "afrMode", "stallSec", "dropRestart", "watchdog",
         "showStats", "saveTs", "tsRingMb", "tsFtp", "tsWriteBatchBytes", "preferAc3", "blockOnDisconnect", "appLanguage", "discoverySubnet",
-        "keyMap", "keyMapNoBanner", "keyMapBanner", "listKeyMap", "fastStart", "keepFrame", "avShiftMs", "bufPlay", "bgCount",
+        "keyMap", "keyMapNoBanner", "keyMapBanner", "listKeyMap", "okLongMs", "fastStart", "keepFrame", "avShiftMs", "bufPlay", "bgCount",
         "bgBufMin", "bgFullMsg", "bgStatusMsg", "pipEnabled", "pipFrameMs", "pipPos", "eitStream", "eitReplace",
         "eitOnly", "wakeZapMonitorSeconds",
     )

@@ -191,6 +191,7 @@
     <string name="dialog_hint_choose">OK select</string>
     <string name="dialog_hint_options">◀ ▶ options</string>
     <string name="dialog_hint_scroll">▲ ▼ description</string>
+    <string name="dialog_close_back">Close</string>
     <string name="player_bgrec_title">Record buffer: %1$s</string>
     <string name="player_bg_menu">Buffered channels</string>
     <string name="player_bg_span">%1$s in buffer</string>

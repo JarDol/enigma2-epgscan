@@ -73,6 +73,9 @@
     <string name="setting_list_key_mapping">Key mapping — channel list and history</string>
     <string name="setting_map_ok_and_arrows_without_banner" formatted="false">Map OK and arrows — without banner</string>
     <string name="setting_map_ok_and_arrows_with_channel_banner" formatted="false">Map OK and arrows — with channel banner</string>
+    <string name="setting_ok_long_press">Long OK press time</string>
+    <string name="setting_ok_long_press_value">%1$s s</string>
+    <string name="setting_ok_long_press_default">%1$s (default)</string>
     <string name="setting_resume_last_channel_on_startup" formatted="false">Resume last channel on startup</string>
     <string name="setting_switch_to_channel_on_startup" formatted="false">Switch to channel on startup</string>
     <string name="setting_wake_tv_for_scheduled_switches_experimental" formatted="false">Wake TV for scheduled switches (experimental)</string>

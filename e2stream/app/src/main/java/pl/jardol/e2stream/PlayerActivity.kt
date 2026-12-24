@@ -220,6 +220,9 @@ class PlayerActivity : Activity() {
     private var suppressOkUp = false
     private var swallowNumberOkUp = false
     private var okAction = Act.DEFAULT_OK
+    /** Długie OK na pasku/odtwarzaczu i na liście kanałów — czas z ustawień zamiast systemowego. */
+    private val okLong by lazy { LongOk({ prefs.okLongMs.toLong() }, ui) }
+    private val listOkLong by lazy { LongOk({ prefs.okLongMs.toLong() }, ui) }
     private val backExit = DoubleBackExit()
     @Volatile private var streamGen = 0
     private var analyzer: TsAnalyzer? = null
@@ -2575,6 +2578,8 @@ class PlayerActivity : Activity() {
         if (hasFocus) resetPanelTimer() else {
             panelTimer.setActive(false)
             backExit.reset()
+            okLong.cancel()
+            listOkLong.cancel()
         }
     }
 
@@ -2600,6 +2605,13 @@ class PlayerActivity : Activity() {
                 }
                 return true
             }
+        }
+        if (isOk(event.keyCode) && ::panel.isInitialized && panel.visibility == View.VISIBLE &&
+            TvDialog.top() == null && !safeMode && list.hasFocus()) {
+            // krótkie OK = wybór, długie (czas z ustawień) = akcje zaznaczonego kanału
+            return listOkLong.onKey(event,
+                onShort = { LongOk.clickSelected(list) },
+                onLong = { if (TvDialog.top() == null) LongOk.longClickSelected(list) })
         }
         return super.dispatchKeyEvent(event)
     }
@@ -6998,7 +7010,7 @@ class PlayerActivity : Activity() {
                     suppressOkUp = true
                 } else {
                     okAction = navigationAction(KeyEvent.KEYCODE_DPAD_CENTER)
-                    event.startTracking()
+                    okLong.onKey(event, onShort = {}, onLong = ::handleOkLong)
                 }
             }
             return true
@@ -7023,13 +7035,14 @@ class PlayerActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
-        if (panel.visibility != View.VISIBLE && isOk(keyCode)) {
+    private fun handleOkLong() {
+        if (isFinishing) return
+        if (panel.visibility != View.VISIBLE) {
             suppressOkUp = true
             // nagranie lokalne z kilkoma audycjami: lista skoków
-            if (recMode && showRecMenu()) return true
+            if (recMode && showRecMenu()) return
             // pasek timeshiftu (nie pasek kanału): menu z „Nagraj…”
-            if (!recMode && banner.visibility == View.VISIBLE && tsCtl && !tsChBar) { showRecordMenu(); return true }
+            if (!recMode && banner.visibility == View.VISIBLE && tsCtl && !tsChBar) { showRecordMenu(); return }
             if (!recMode && banner.visibility == View.VISIBLE) {
                 val diskUnavailable = prefs.tsDir.isNotBlank() && !TimeshiftBuffer.available(prefs.tsDir)
                 val reason = when {
@@ -7048,9 +7061,7 @@ class PlayerActivity : Activity() {
                     TvDialog.confirm(this, getString(R.string.setting_timeshift), message, buttons)
                 } else openTimeshiftControls()
             } else showQuickMenu()
-            return true
         }
-        return super.onKeyLongPress(keyCode, event)
     }
 
     private fun openTimeshiftControls() {
@@ -7059,24 +7070,27 @@ class PlayerActivity : Activity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (panel.visibility != View.VISIBLE && isOk(keyCode)) {
-            if (!suppressOkUp && !event.isCanceled) {
-                when {
-                    recMode -> recTogglePause()
-                    panelOnRec -> showRecordings()
-                    tsCtl && !tsChBar && banner.visibility == View.VISIBLE ->
-                        if (tsMode) tsTogglePause() else tsEnter(pause = true, backMs = 0)
-                    okAction != Act.DEFAULT_OK -> doAct(okAction, KeyEvent.KEYCODE_DPAD_CENTER)
-                    tsCtl && tsChBar && banner.visibility == View.VISIBLE -> showPanel()
-                    tsCtl && banner.visibility != View.VISIBLE -> playList.getOrNull(playIndex)?.let { showBanner(it) }
-                    prefs.tsMin > 0 && playList.isNotEmpty() && banner.visibility != View.VISIBLE ->
-                        playList.getOrNull(playIndex)?.let { showBanner(it) }
-                    else -> showPanel()
-                }
-            }
+            // krótkie OK tylko po własnym naciśnięciu (nie po długim, nie resztka OK z zamkniętego okna)
+            okLong.onKey(event, onLong = {}, onShort = { if (!suppressOkUp) shortOk() })
             suppressOkUp = false
             return true
         }
         return super.onKeyUp(keyCode, event)
+    }
+
+    private fun shortOk() {
+        when {
+            recMode -> recTogglePause()
+            panelOnRec -> showRecordings()
+            tsCtl && !tsChBar && banner.visibility == View.VISIBLE ->
+                if (tsMode) tsTogglePause() else tsEnter(pause = true, backMs = 0)
+            okAction != Act.DEFAULT_OK -> doAct(okAction, KeyEvent.KEYCODE_DPAD_CENTER)
+            tsCtl && tsChBar && banner.visibility == View.VISIBLE -> showPanel()
+            tsCtl && banner.visibility != View.VISIBLE -> playList.getOrNull(playIndex)?.let { showBanner(it) }
+            prefs.tsMin > 0 && playList.isNotEmpty() && banner.visibility != View.VISIBLE ->
+                playList.getOrNull(playIndex)?.let { showBanner(it) }
+            else -> showPanel()
+        }
     }
 
     private fun navigationAction(code: Int): Act {

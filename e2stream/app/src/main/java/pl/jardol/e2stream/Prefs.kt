@@ -753,6 +753,11 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("epgEventSec", 15).coerceIn(0, 30)
         set(v) = putI("epgEventSec", v.coerceIn(0, 30))
 
+    /** Czas przytrzymania OK (ms), po którym działa długie OK. */
+    var okLongMs: Int
+        get() = sp.getInt("okLongMs", LongOk.DEFAULT_MS).coerceIn(300, 3000)
+        set(v) = putI("okLongMs", v.coerceIn(300, 3000))
+
     var confirmDialogSec: Int
         get() = sp.getInt("confirmDialogSec", 15).coerceIn(0, 30)
         set(v) = putI("confirmDialogSec", v.coerceIn(0, 30))
