@@ -104,7 +104,7 @@ class TvDialogLayoutTest {
     }
 
     @Test
-    fun longSingleActionCountsSafeBackButtonAsOptionAndShortTextKeepsOldHint() {
+    fun longSingleActionShowsScrollHintWithoutOptionsAndShortTextKeepsOldHint() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val longDialog = TvDialog.confirm(
@@ -114,32 +114,13 @@ class TvDialogLayoutTest {
         try {
             shadowOf(Looper.getMainLooper()).idle()
             val decor = longDialog.window!!.decorView
-            val hint = decor.findViewWithTag<TextView>("hint").text.toString()
-            assertEquals(
-                listOf(
-                    activity.getString(R.string.dialog_hint_options),
-                    activity.getString(R.string.dialog_hint_scroll),
-                    activity.getString(R.string.epg_hint_actions),
-                ).joinToString("  •  "),
-                hint,
-            )
-        } finally {
-            longDialog.dismiss()
-        }
-
-        val singleDialog = TvDialog.confirm(
-            activity, "Długi opis", "Opis do przewijania. ".repeat(300),
-            listOf(TvDialog.Btn("OK")), cancelable = false, timeoutSec = 0,
-        )
-        try {
-            shadowOf(Looper.getMainLooper()).idle()
-            val decor = singleDialog.window!!.decorView
             assertEquals(null, decor.findViewWithTag<Button>(TvDialog.BACK_TAG))
             val hint = decor.findViewWithTag<TextView>("hint").text.toString()
             assertTrue(hint.startsWith(activity.getString(R.string.dialog_hint_scroll)))
+            assertTrue(hint.endsWith(activity.getString(R.string.epg_hint_actions)))
             assertFalse(hint.contains(activity.getString(R.string.dialog_hint_options)))
         } finally {
-            singleDialog.dismiss()
+            longDialog.dismiss()
         }
 
         val shortDialog = TvDialog.confirm(
@@ -265,7 +246,7 @@ class TvDialogLayoutTest {
                     TvDialog.Btn(activity.getString(label)) { clicked = index }
                 }
                 val dialog = TvDialog.panel(activity, null, null, actions.take(2),
-                    chips2 = actions.drop(2), wrapChips = true, focusChip = true) { ctx, _ ->
+                    chips2 = actions.drop(2), wrapChips = true, focusChip = true, safeBack = true) { ctx, _ ->
                     TvDialog.scrollText(ctx, "EPG", 18f)
                 }
                 try {
@@ -303,7 +284,7 @@ class TvDialogLayoutTest {
             R.string.player_bg_close, R.string.player_bgrec_menu, R.string.pip_add_channel)
             .map { TvDialog.Btn(activity.getString(it)) }
         val dialog = TvDialog.panel(activity, null, null, actions.take(2),
-            chips2 = actions.drop(2), wrapChips = true, focusChip = true) { ctx, _ ->
+            chips2 = actions.drop(2), wrapChips = true, focusChip = true, safeBack = true) { ctx, _ ->
             TvDialog.scrollText(ctx, "EPG", 18f)
         }
         try {

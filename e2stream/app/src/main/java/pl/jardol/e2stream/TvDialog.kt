@@ -179,6 +179,8 @@ object TvDialog {
         wrapChips: Boolean = false,
         screenMarginDp: Int? = null,
         onKey: ((Dialog, KeyEvent) -> Boolean)? = null,
+        /** Mały „↩” z fokusem startowym — tylko okna akcji, w których przypadkowe OK coś uruchamia. */
+        safeBack: Boolean = false,
         content: (ctx: Context, dlg: Dialog) -> View,
     ): Dialog {
         val dlg = if (timeoutSec > 0) TimedDialog(a, timeoutSec) { onTimeout?.invoke() } else Dialog(a, R.style.TvDialog)
@@ -227,7 +229,7 @@ object TvDialog {
                 if (first == null) first = this
             }
         // mały „↩” (jak WSTECZ) na początku przycisków — bezpieczny fokus startowy w oknach akcji
-        val backButton = if (focusChip && cancelable && (chips.isNotEmpty() || chips2.isNotEmpty())) {
+        val backButton = if (safeBack && cancelable && (chips.isNotEmpty() || chips2.isNotEmpty())) {
             Button(ctx, null, 0, if (wrapChips) R.style.TvDialogActionButton else R.style.TvDialogButton).apply {
                 text = "↩"
                 tag = BACK_TAG
@@ -640,9 +642,8 @@ object TvDialog {
                             if (scroll.height <= 0) return
                             val contentHeight = scroll.getChildAt(0)?.height ?: 0
                             if (contentHeight > scroll.height) {
-                                val buttons = chips.size + if (cancelable) 1 else 0
                                 val controls = buildList {
-                                    if (buttons > 1) add(a.getString(R.string.dialog_hint_options))
+                                    if (chips.size > 1) add(a.getString(R.string.dialog_hint_options))
                                     add(a.getString(R.string.dialog_hint_scroll))
                                 }
                                 val hintView = scroll.rootView.findViewWithTag<TextView>("hint")

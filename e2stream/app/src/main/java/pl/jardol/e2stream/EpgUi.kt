@@ -306,7 +306,7 @@ class EpgUi(
         if (btns.isEmpty()) btns += TvDialog.Btn(a.getString(R.string.epg_close))      // WSTECZ też zamyka
         // nagłówek jak wiersz listy kanałów (ikona, kanał, tytuł, czas, postęp), niżej opis, akcje na dole
         TvDialog.panel(a, null, a.getString(R.string.epg_event_hint), btns, screenMarginDp = 24,
-            onBack = returnToSchedule, focusChip = true, timeoutSec = Prefs(a).actionDialogSec,
+            onBack = returnToSchedule, focusChip = true, safeBack = true, timeoutSec = Prefs(a).actionDialogSec,
             onTimeout = returnToSchedule, chips2 = extraBtns, wrapChips = true,
             onKey = { dlg, key -> eventPanelKey(dlg, key, btns.size, extraBtns.size) }) { ctx, _ ->
             EventCard.content(ctx, ev, ref, name, EventCard.body(ev).ifEmpty { a.getString(R.string.epg_no_description) })

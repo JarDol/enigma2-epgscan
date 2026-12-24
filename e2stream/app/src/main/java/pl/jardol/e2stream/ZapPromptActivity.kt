@@ -82,7 +82,7 @@ class ZapPromptActivity : Activity() {
         )
         stopCountdown()
         val dlg = TvDialog.panel(this, null, null, chips, widthFrac = 0.8f,
-            onBack = { skip(event) }, focusChip = true) { ctx, _ ->
+            onBack = { skip(event) }, focusChip = true, safeBack = true) { ctx, _ ->
             EventCard.content(ctx, card, event.ref, event.channel, body)
         }
         startCountdown(dlg, event)

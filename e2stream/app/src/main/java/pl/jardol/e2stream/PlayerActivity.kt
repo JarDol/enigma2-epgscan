@@ -3225,7 +3225,7 @@ class PlayerActivity : Activity() {
                             ZapTimers.mark(this@PlayerActivity, t, if (ok) ZapTimers.RECORDED else ZapTimers.RECORD_FAILED)
                         }
                     },
-                ), widthFrac = 0.8f, onBack = { zapSkip(t) }, focusChip = true) { ctx, _ ->
+                ), widthFrac = 0.8f, onBack = { zapSkip(t) }, focusChip = true, safeBack = true) { ctx, _ ->
                 EventCard.content(ctx, card, t.ref, t.channel, body)
             }
             ui.postDelayed(this, 1000)
