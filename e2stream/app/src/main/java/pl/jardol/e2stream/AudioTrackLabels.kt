@@ -92,10 +92,29 @@ internal object AudioTrackLabels {
         return when (value) {
             "audio/ac3", "ac3", "a52" -> "AC3"
             "audio/eac3", "audio/eac3joc", "eac3", "ec3" -> "E-AC3"
+            "audio/ac4", "ac4" -> "AC4"
             "audio/mpeg", "audio/mpeg-l1", "audio/mpeg-l2", "audio/mpegl1", "audio/mpegl2",
             "mpga", "mp2a", "mp2", "mp3" -> "MPEG"
-            "audio/aac", "aac", "mp4a" -> "AAC"
-            else -> codec?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+            "audio/aac", "audio/mp4alatm", "aac", "mp4a", "latm" -> "AAC"
+            "audio/vnd.dts", "audio/vnd.dts.hd", "audio/vnd.dts.uhd", "dts", "dtshd" -> "DTS"
+            "audio/opus", "opus" -> "Opus"
+            "audio/flac", "flac" -> "FLAC"
+            else -> codec?.trim()?.takeIf { it.isNotBlank() }?.substringAfter('/')?.uppercase(Locale.ROOT)
+        }
+    }
+
+    /** Powtarzające się etykiety w menu dostają numer: „Angielski (1)”, „Angielski (2)”. */
+    fun numberDuplicates(labels: List<String>): List<String> {
+        val total = labels.groupingBy { it }.eachCount()
+        val seen = HashMap<String, Int>()
+        return labels.map { label ->
+            if ((total[label] ?: 0) < 2) label
+            else {
+                val n = (seen[label] ?: 0) + 1
+                seen[label] = n
+                val parts = label.split("  •  ")
+                (listOf("${parts.first()} ($n)") + parts.drop(1)).joinToString("  •  ")
+            }
         }
     }
 }

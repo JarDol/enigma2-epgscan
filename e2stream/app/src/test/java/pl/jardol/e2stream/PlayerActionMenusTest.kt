@@ -1635,4 +1635,37 @@ class PlayerActionMenusTest {
         assertEquals("Polski  •  Stacja X  •  MPEG 2ch",
             call("audioLabel", "pl", "mpga", 2, "Stacja X", false))
     }
+
+    @Test fun audioMenuSwitchesBackToTrackThatWasPlayingWhenMenuOpened() {
+        val formats = listOf("pl" to 6044, "en" to 6042, "en" to 6046).map { (lang, pid) ->
+            Format.Builder().setId("4604/$pid").setLanguage(lang).setSampleMimeType("audio/mp4a-latm")
+                .setChannelCount(2).build()
+        }
+        val group = TrackGroup(*formats.toTypedArray())
+        var playing = 0
+        fun tracks() = Tracks(listOf(Tracks.Group(group, false, IntArray(formats.size) { C.FORMAT_HANDLED },
+            BooleanArray(formats.size) { it == playing })))
+        var params = TrackSelectionParameters.Builder(activity).build()
+        val player = Proxy.newProxyInstance(ExoPlayer::class.java.classLoader, arrayOf(ExoPlayer::class.java)) { _, method, args ->
+            when (method.name) {
+                "getCurrentTracks" -> tracks()
+                "getTrackSelectionParameters" -> params
+                "setTrackSelectionParameters" -> {
+                    params = args!![0] as TrackSelectionParameters
+                    playing = params.overrides.values.single().trackIndices.single()
+                    null
+                }
+                else -> null
+            }
+        } as ExoPlayer
+        set("player", player)
+        call("showAudioDialog", 0, 0)
+        assertEquals(listOf("Polski  •  AAC 2ch", "Angielski (1)  •  AAC 2ch", "Angielski (2)  •  AAC 2ch"), labels())
+        pick(2)
+        assertEquals(2, playing)
+        pick(0)
+        assertEquals("Returning to the track playing when the menu opened must switch the player", 0, playing)
+        pick(1)
+        assertEquals(1, playing)
+    }
 }

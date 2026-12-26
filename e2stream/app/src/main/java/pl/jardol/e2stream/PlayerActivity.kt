@@ -7640,7 +7640,7 @@ class PlayerActivity : Activity() {
                 }
                 return
             }
-            val labels = tracks.map { audioLabel(it.language, it.codec, it.channels, it.description) }
+            val labels = AudioTrackLabels.numberDuplicates(tracks.map { audioLabel(it.language, it.codec, it.channels, it.description) })
             val selected = tracks.indexOfFirst { it.id == engine?.selectedAudioTrackId() }
             TvDialog.singleLive(this, getString(R.string.message_audio_track_remembered_for_this_channel), labels, selected, timeoutSec = timeoutSec) { which ->
                 val track = tracks.getOrNull(which)
@@ -7664,11 +7664,19 @@ class PlayerActivity : Activity() {
         if (tracks.isEmpty()) {
             showMessage(getString(R.string.message_no_audio_tracks)); return
         }
-        val labels = tracks.map { audioLabel(it.format) }.toTypedArray()
+        val labels = AudioTrackLabels.numberDuplicates(tracks.map { audioLabel(it.format) })
+        val ids = tracks.map { it.format.id }
         val sel = tracks.indexOfFirst { it.group.isTrackSelected(it.index) }
-        TvDialog.singleLive(this, getString(R.string.message_audio_track_remembered_for_this_channel), labels.toList(), sel, timeoutSec = timeoutSec) { which ->
-            selectAudio(tracks[which], remember = true)
-            which
+        TvDialog.singleLive(this, getString(R.string.message_audio_track_remembered_for_this_channel), labels, sel, timeoutSec = timeoutSec) { which ->
+            // aktualne ścieżki w chwili wyboru — lista z otwarcia menu ma nieaktualny stan „wybrana”
+            val current = audioTracks().firstOrNull { ids.getOrNull(which) != null && it.format.id == ids[which] }
+            if (current == null) {
+                showMessage(getString(R.string.message_could_not_select_audio_track))
+                -1
+            } else {
+                selectAudio(current, remember = true, label = labels[which])
+                which
+            }
         }
     }
 
@@ -7747,14 +7755,15 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun selectAudio(t: AudioTrack, remember: Boolean) {
+    private fun selectAudio(t: AudioTrack, remember: Boolean, label: String? = null) {
         val p = player ?: return
         val previous = if (remember) audioTracks().firstOrNull { it.group.isTrackSelected(it.index) }?.format?.id else null
         if (remember) {
             ui.removeCallbacks(audioCheck)
             audioCheckGen = streamGen
         }
-        if (!t.group.isTrackSelected(t.index)) {
+        // wybór z menu zawsze trafia do odtwarzacza; automatyczny tylko gdy ścieżka nie gra
+        if (remember || !t.group.isTrackSelected(t.index)) {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.index))
                 .build()
@@ -7764,7 +7773,7 @@ class PlayerActivity : Activity() {
         if (remember && ch != null) {
             val f = t.format
             prefs.setAudioFor(ch.ref, "${f.id ?: ""}|${f.language ?: ""}|${f.sampleMimeType ?: ""}")
-            AppLog.i("wybrano audio dla ${ch.name}: ${audioLabel(f)} (id=${f.id}, poprzedni=$previous, tunelowanie=${prefs.tunneling})")
+            AppLog.i("wybrano audio dla ${ch.name}: ${label ?: audioLabel(f)} (id=${f.id}, poprzedni=$previous, tunelowanie=${prefs.tunneling})")
         }
     }
 

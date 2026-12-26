@@ -48,4 +48,20 @@ class AudioTrackLabelsTest {
         assertEquals("Polish", AudioTrackLabels.displayLabel("pl", null, 0, null,
             Locale.ENGLISH, "Original", "Track", "Audio description"))
     }
+
+    @Test
+    fun shortensMimeCodecNamesForMenu() {
+        assertEquals("AAC", AudioTrackLabels.codecName("audio/mp4a-latm"))
+        assertEquals("DTS", AudioTrackLabels.codecName("audio/vnd.dts"))
+        assertEquals("AC4", AudioTrackLabels.codecName("audio/ac4"))
+        assertEquals("X-UNKNOWN", AudioTrackLabels.codecName("audio/x-unknown"))
+    }
+
+    @Test
+    fun numbersOnlyRepeatedLabels() {
+        assertEquals(
+            listOf("Angielski (1)  •  AAC 2ch", "Francuski  •  AAC 2ch", "Angielski (2)  •  AAC 2ch"),
+            AudioTrackLabels.numberDuplicates(listOf("Angielski  •  AAC 2ch", "Francuski  •  AAC 2ch", "Angielski  •  AAC 2ch")),
+        )
+    }
 }
