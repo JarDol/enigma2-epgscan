@@ -25,4 +25,16 @@ class BouquetNavigationTest {
         assertNull(bouquetOffset(bouquets, null, 1))
         assertNull(bouquetOffset(bouquets, bouquets[0], 0))
     }
+
+    @Test
+    fun channelListReturnsFromRecordingsToAvailableTvBouquet() {
+        for (recordings in listOf(RECORDINGS_BOUQUET, LOCAL_RECORDINGS_BOUQUET)) {
+            assertEquals(bouquets[1], channelListBouquet(recordings, bouquets, "sport", "movies"))
+            assertEquals(bouquets[2], channelListBouquet(recordings, bouquets, "missing", "movies"))
+            assertEquals(bouquets[0], channelListBouquet(recordings, bouquets, null, "missing"))
+            assertNull(channelListBouquet(recordings, emptyList(), null, "missing"))
+        }
+        assertEquals(bouquets[0], channelListBouquet(bouquets[0], bouquets, "sport", "movies"))
+        assertNull(channelListBouquet(null, bouquets, "sport", "movies"))
+    }
 }

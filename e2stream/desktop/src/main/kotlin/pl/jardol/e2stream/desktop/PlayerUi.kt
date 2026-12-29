@@ -116,6 +116,18 @@ internal fun bouquetOffset(bouquets: List<Bouquet>, current: Bouquet?, offset: I
     return bouquets[(currentIndex + offset).mod(bouquets.size)]
 }
 
+internal fun channelListBouquet(
+    selected: Bouquet?,
+    television: List<Bouquet>,
+    playingBouquetRef: String?,
+    lastBouquetRef: String,
+): Bouquet? {
+    if (selected == null || !isRecordingsBouquet(selected.ref)) return selected
+    return television.firstOrNull { it.ref == playingBouquetRef }
+        ?: television.firstOrNull { it.ref == lastBouquetRef }
+        ?: television.firstOrNull()
+}
+
 @Composable
 internal fun PlayerPage(
     channel: Channel?,

@@ -24,7 +24,10 @@ import uk.co.caprica.vlcj.media.TrackType
 
 internal fun vlcMediaOptions(config: DesktopConfig, audioEnabled: Boolean = true, recording: Boolean = false): List<String> = buildList {
     add(":network-caching=${config.bufferMs.coerceIn(250, 10_000)}")
-    if (recording) add(":demux=avformat")
+    if (recording) {
+        add(":demux=avformat")
+        add(":no-avcodec-corrupted")
+    }
     if (!audioEnabled) add(":no-audio")
     add(
         // Obraz rysuje aplikacja (klatki w pamięci RAM): dekoder sprzętowy musi kopiować klatki z karty graficznej.

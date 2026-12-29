@@ -133,6 +133,14 @@ class SettingsModelTest {
     }
 
     @Test
+    fun recordingsDoNotDisplayFramesMarkedCorrupted() {
+        assertTrue(":no-avcodec-corrupted" in vlcMediaOptions(DesktopConfig(), recording = true))
+        assertTrue(":no-avcodec-corrupted" in vlcMediaOptions(DesktopConfig(), audioEnabled = false, recording = true))
+        assertFalse(":no-avcodec-corrupted" in vlcMediaOptions(DesktopConfig()))
+        assertFalse(":no-avcodec-corrupted" in vlcMediaOptions(DesktopConfig(), audioEnabled = false))
+    }
+
+    @Test
     fun framePacerLimitsPublishedFramesButAllowsImmediateFirstFrame() {
         val pacer = FramePacer()
         assertTrue(pacer.shouldPublish(1_000, 2_000))

@@ -1781,6 +1781,21 @@ fun main() {
                     status = "Połącz się z dekoderem: Menu → Ustawienia → Dekoder Enigma2."
                     return
                 }
+                if (isRecordingsBouquet(selectedBouquet?.ref)) {
+                    val bouquet = channelListBouquet(selectedBouquet, visibleBouquets(), playBouquetRef, config.lastBouquetRef)
+                    if (bouquet == null) {
+                        status = "Brak dostępnych bukietów kanałów."
+                        return
+                    }
+                    scope.launch {
+                        showChannelList = true
+                        if (loadBouquetChannels(bouquet) && showChannelList && historySection == null) {
+                            val ref = playingChannel?.ref ?: previousChannel?.ref ?: config.lastChannelRef
+                            channelListSelected = channels.indexOfFirst { serviceKey(it.ref) == serviceKey(ref) }.coerceAtLeast(0)
+                        }
+                    }
+                    return
+                }
                 val playingRef = playingChannel?.ref ?: playingRecording?.let { REC_PREFIX + it.path }
                 channelListSelected = channels.indexOfFirst { it.ref == playingRef }.coerceAtLeast(0)
                 showChannelList = true

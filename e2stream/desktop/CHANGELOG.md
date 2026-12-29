@@ -3,6 +3,11 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.16
+
+- Ograniczono pikselozę przy uruchamianiu i przewijaniu nagrań przez pomijanie klatek oznaczonych przez dekoder jako uszkodzone.
+- Po zakończeniu nagrania otwarcie listy kanałów przywraca ostatni dostępny bukiet telewizyjny, zamiast pozostawiać listę nagrań.
+
 ## 0.7.15
 
 - Naprawiono przewijanie i wznawianie nagrań lokalnych oraz z dekodera, również z włączonym podglądem przewijania.
