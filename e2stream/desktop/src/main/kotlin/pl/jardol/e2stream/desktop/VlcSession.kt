@@ -22,8 +22,9 @@ import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import uk.co.caprica.vlcj.media.TrackType
 
-internal fun vlcMediaOptions(config: DesktopConfig, audioEnabled: Boolean = true): List<String> = buildList {
+internal fun vlcMediaOptions(config: DesktopConfig, audioEnabled: Boolean = true, recording: Boolean = false): List<String> = buildList {
     add(":network-caching=${config.bufferMs.coerceIn(250, 10_000)}")
+    if (recording) add(":demux=avformat")
     if (!audioEnabled) add(":no-audio")
     add(
         // Obraz rysuje aplikacja (klatki w pamięci RAM): dekoder sprzętowy musi kopiować klatki z karty graficznej.
@@ -544,9 +545,9 @@ class VlcSession(
 
     private fun lightDecoding(): Boolean = lightMode == "always" || (lightMode == "uhd" && (uhdHint || uhdDetected))
 
-    fun play(url: String, config: DesktopConfig, startMs: Long = 0) {
+    fun play(url: String, config: DesktopConfig, startMs: Long = 0, recording: Boolean = false) {
         lightMode = config.lightDecode
-        val options = vlcMediaOptions(config, audioEnabled).map { if (softwareFallback && it.startsWith(":avcodec-hw=")) ":avcodec-hw=none" else it } +
+        val options = vlcMediaOptions(config, audioEnabled, recording).map { if (softwareFallback && it.startsWith(":avcodec-hw=")) ":avcodec-hw=none" else it } +
             (if (lightDecoding()) listOf(LIGHT_DECODE_OPTION) else emptyList()) +
             if (startMs > 0) listOf(":start-time=%.1f".format(java.util.Locale.US, startMs / 1000.0)) else emptyList()
         frames.yuvMode = config.vlcRender != "cpu" && YuvShader.available

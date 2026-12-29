@@ -308,9 +308,46 @@ class LocalRecordingsTest {
     }
 
     @Test
-    fun rangeHeaderIsParsed() {
-        assertEquals(123L, LocalRecordingServer.parseRangeStart("bytes=123-"))
-        assertEquals(0L, LocalRecordingServer.parseRangeStart("bytes=0-499"))
-        assertEquals(null, LocalRecordingServer.parseRangeStart(null))
+    fun serverHonoursRangesAcrossSegments() {
+        val root = Files.createTempDirectory("e2stream-rec-range").toFile()
+        val dir = root.resolve("recording").apply { mkdir() }
+        dir.resolve("00000.ts").writeBytes(byteArrayOf(0, 1, 2, 3))
+        dir.resolve("00001.ts").writeBytes(byteArrayOf(4, 5, 6, 7))
+        val server = LocalRecordingServer { root }
+        try {
+            val url = java.net.URI(server.url(Recording(LOCAL_PREFIX + dir.name, "test"))).toURL()
+            fun request(range: String): java.net.HttpURLConnection =
+                (url.openConnection() as java.net.HttpURLConnection).apply { setRequestProperty("Range", range) }
+            request("bytes=2-5").let {
+                assertEquals(206, it.responseCode)
+                assertEquals("bytes 2-5/8", it.getHeaderField("Content-Range"))
+                assertTrue(it.inputStream.use { stream -> stream.readBytes() }.contentEquals(byteArrayOf(2, 3, 4, 5)))
+                it.disconnect()
+            }
+            request("bytes=-3").let {
+                assertEquals("bytes 5-7/8", it.getHeaderField("Content-Range"))
+                assertTrue(it.inputStream.use { stream -> stream.readBytes() }.contentEquals(byteArrayOf(5, 6, 7)))
+                it.disconnect()
+            }
+            request("bytes=6-99").let {
+                it.requestMethod = "HEAD"
+                assertEquals(206, it.responseCode)
+                assertEquals("bytes 6-7/8", it.getHeaderField("Content-Range"))
+                assertEquals(2L, it.contentLengthLong)
+                it.disconnect()
+            }
+            request("bytes=8-").let {
+                assertEquals(416, it.responseCode)
+                assertEquals("bytes */8", it.getHeaderField("Content-Range"))
+                it.disconnect()
+            }
+            request("bytes=4-2").let {
+                assertEquals(416, it.responseCode)
+                it.disconnect()
+            }
+        } finally {
+            server.close()
+            root.deleteRecursively()
+        }
     }
 }

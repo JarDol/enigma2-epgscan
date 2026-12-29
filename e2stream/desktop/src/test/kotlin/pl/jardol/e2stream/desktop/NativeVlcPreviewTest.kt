@@ -11,6 +11,143 @@ import kotlin.test.assertEquals
 
 class NativeVlcPreviewTest {
     @Test
+    fun timeshiftStillPlaysAfterReopeningAtAnOffset() {
+        assumeTrue(System.getenv("E2STREAM_TEST_VLC") == "1")
+        val source = System.getenv("E2STREAM_TEST_TS")?.let { java.io.File(it) }
+        assumeTrue(source?.isFile == true)
+        val root = Files.createTempDirectory("e2stream-timeshift-seek").toFile()
+        val originalLog = AppLog.directory()
+        AppLog.setDirectory(root.toPath().resolve("logs"))
+        VlcRuntime.preferInternal = System.getenv("E2STREAM_TEST_BUNDLED") == "1"
+        val buffer = TimeshiftBuffer(root.resolve("buffer"), 3, reserveBytes = 0)
+        val bytes = source!!.readBytes()
+        buffer.write(bytes, 0, bytes.size)
+        val server = TimeshiftServer(buffer)
+        val session = VlcSession(audioEnabled = false) { }
+        val config = DesktopConfig(vlcRender = "cpu", vlcHwMode = "off", vlcDeint = "off")
+        fun waitForFrames(previous: Long) {
+            val deadline = System.currentTimeMillis() + 15_000
+            while (session.frames.count.get() <= previous && System.currentTimeMillis() < deadline) Thread.sleep(100)
+            assertTrue(session.frames.count.get() > previous, "Timeshift did not render after reopening")
+        }
+        try {
+            session.play(server.url(0, 0), config)
+            waitForFrames(0)
+            val previous = session.frames.count.get()
+            val offset = (bytes.size / 2 / 188 * 188).toLong()
+            session.play(server.url(offset, 1), config)
+            waitForFrames(previous)
+        } finally {
+            session.close()
+            server.close()
+            buffer.close()
+            AppLog.setDirectory(originalLog)
+            root.deleteRecursively()
+        }
+    }
+
+    private fun verifyRecordingSeek(url: String, config: DesktopConfig) {
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val session = VlcSession(audioEnabled = false) { errors.add(it) }
+        fun waitFor(condition: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + 25_000
+            while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+            assertTrue(condition(), "VLC time=${session.time()} length=${session.length()} frames=${session.frames.count.get()} errors=$errors")
+        }
+        try {
+            session.play(url, config, recording = true)
+            waitFor { session.length() > 60_000 && session.frames.count.get() > 0 }
+            session.seekTo(30_000)
+            waitFor { session.time() in 27_000..40_000 }
+            val frames = session.frames.count.get()
+            waitFor { session.frames.count.get() > frames }
+            session.pause()
+            val preview = VlcSession(audioEnabled = false) { errors.add(it) }
+            try {
+                preview.play(url, config, 45_000, recording = true)
+                waitFor { preview.frames.count.get() > 0 && preview.time() in 42_000..55_000 }
+                session.seekTo(10_000)
+                waitFor { session.time() in 7_000..20_000 }
+                assertTrue(session.isPaused)
+            } finally {
+                preview.close()
+            }
+            session.resume()
+            val resumedFrames = session.frames.count.get()
+            waitFor { session.frames.count.get() > resumedFrames }
+            session.play(url, config, 45_000, recording = true)
+            waitFor { session.time() in 42_000..55_000 }
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun realLocalAndDecoderRecordingsSeekWhenExplicitlyEnabled() {
+        assumeTrue(System.getenv("E2STREAM_TEST_REAL_RECORDINGS") == "1")
+        val config = DesktopConfig.load().copy(vlcRender = "cpu", vlcHwMode = "off", vlcDeint = "off")
+        val root = Files.createTempDirectory("e2stream-real-seek").toFile()
+        val originalLog = AppLog.directory()
+        AppLog.setDirectory(root.toPath())
+        VlcRuntime.preferInternal = System.getenv("E2STREAM_TEST_BUNDLED") == "1"
+        val server = LocalRecordingServer { LocalRecordings.root(config) }
+        try {
+            val local = LocalRecordings.list(config).first { it.lengthSec > 60 }
+            verifyRecordingSeek(server.url(local), config)
+            val decoder = DecoderClient(config)
+            val recording = decoder.movies("").second.first { !it.isDir && it.path.endsWith(".ts") && it.lengthSec > 60 }
+            verifyRecordingSeek(decoder.recordingUrl(recording.path), config)
+        } finally {
+            server.close()
+            AppLog.setDirectory(originalLog)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun segmentedRecordingSeeksAndResumesOverLocalHttp() {
+        assumeTrue(System.getenv("E2STREAM_TEST_VLC") == "1")
+        val source = System.getenv("E2STREAM_TEST_TS")?.let { java.io.File(it) }
+        assumeTrue(source?.isFile == true)
+        val root = Files.createTempDirectory("e2stream-recording-seek").toFile()
+        val originalLog = AppLog.directory()
+        AppLog.setDirectory(root.toPath().resolve("logs"))
+        VlcRuntime.preferInternal = System.getenv("E2STREAM_TEST_BUNDLED") == "1"
+        val dir = root.resolve("recording").apply { mkdir() }
+        val bytes = source!!.readBytes()
+        val split = (bytes.size / 2 / 188) * 188
+        dir.resolve("00000.ts").writeBytes(bytes.copyOfRange(0, split))
+        dir.resolve("00001.ts").writeBytes(bytes.copyOfRange(split, bytes.size))
+        val server = LocalRecordingServer { root }
+        val session = VlcSession(audioEnabled = false) { }
+        if (VlcRuntime.preferInternal) assertEquals(VlcRuntime.Source.INTERNAL, VlcRuntime.loaded?.source)
+        val config = DesktopConfig(vlcRender = "cpu", vlcHwMode = "off", vlcDeint = "off")
+        fun waitFor(condition: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + 15_000
+            while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+            assertTrue(condition(), "VLC time=${session.time()} length=${session.length()} frames=${session.frames.count.get()}")
+        }
+        try {
+            val url = server.url(Recording(LOCAL_PREFIX + dir.name, "test"))
+            session.play(url, config, recording = true)
+            waitFor { session.length() > 90_000 && session.frames.count.get() > 0 }
+            session.seekTo(60_000)
+            waitFor { session.time() in 58_000..70_000 }
+            val frames = session.frames.count.get()
+            waitFor { session.frames.count.get() > frames }
+            session.seekTo(15_000)
+            waitFor { session.time() in 13_000..25_000 }
+            session.play(url, config, 45_000, recording = true)
+            waitFor { session.time() in 43_000..55_000 }
+        } finally {
+            session.close()
+            server.close()
+            AppLog.setDirectory(originalLog)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun automaticDeinterlaceFollowsFrameFlagsAcrossChannelChanges() {
         assumeTrue(System.getenv("E2STREAM_TEST_VLC") == "1")
         val progressive = System.getenv("E2STREAM_TEST_PROGRESSIVE")?.let { java.io.File(it) }

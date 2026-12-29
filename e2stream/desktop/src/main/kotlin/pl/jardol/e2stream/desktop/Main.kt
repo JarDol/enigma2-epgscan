@@ -1270,7 +1270,7 @@ fun main() {
                         ?.let { dir -> runCatching { programmesFrom(LocalRecordings.readInfo(dir)) }.getOrNull() }
                         .orEmpty()
                     session.startLabel = "nagranie"
-                    session.play(url, config, start)
+                    session.play(url, config, start, recording = true)
                     playingChannel?.let { previousChannel = it }
                     playingChannel = null
                     playingRecording = recording
@@ -1879,7 +1879,7 @@ fun main() {
                 status = if (session.isPaused) "Pauza." else "Odtwarzanie wznowione."
             }
 
-            suspend fun previewSeek(url: String, startMs: Long, label: String, minimumDelay: Long, commit: () -> Unit) {
+            suspend fun previewSeek(url: String, startMs: Long, label: String, minimumDelay: Long, recording: Boolean = false, commit: () -> Unit) {
                 val started = monotonicMs()
                 var preview: VlcSession? = null
                 try {
@@ -1897,7 +1897,7 @@ fun main() {
                             seekPreviewReady = false
                             seekPreviewPlayer = player
                             player.startLabel = "podgląd przewijania"
-                            player.play(url, config.copy(vlcRender = "cpu", vlcHwMode = "off", vlcFullRes = false, keepLastFrame = false), startMs)
+                            player.play(url, config.copy(vlcRender = "cpu", vlcHwMode = "off", vlcFullRes = false, keepLastFrame = false), startMs, recording = recording)
                             while (player.frames.count.get() == 0L && monotonicMs() - started < 2_500) delay(50)
                             if (player.frames.count.get() > 0) {
                                 player.pause()
@@ -1943,7 +1943,7 @@ fun main() {
                 val session = vlcSession ?: return@LaunchedEffect
                 val url = if (recording.path.startsWith(LOCAL_PREFIX)) localRecordingServer.url(recording)
                 else DecoderClient(config).recordingUrl(recording.path)
-                previewSeek(url, target, formatDuration(target), if (config.seekPreview) 700 else 0) {
+                previewSeek(url, target, formatDuration(target), if (config.seekPreview) 700 else 0, recording = true) {
                     if (playingRecording == recording && vlcSession === session && recPendingTarget == target) {
                         recPendingTarget = null
                         val preservePause = seekMainPlayer === session && seekMainWasPaused

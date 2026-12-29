@@ -273,20 +273,29 @@ internal class LocalRecordingServer(private val root: () -> File) : Closeable {
                 }
                 val sizes = parts.map { it.length() }
                 val total = sizes.sum()
-                val start = parseRangeStart(range)?.coerceIn(0, total) ?: 0L
+                val requested = if (range == null) null else parseRange(range, total)
+                if (range != null && requested == null) {
+                    output.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    output.flush()
+                    return
+                }
+                val start = requested?.first ?: 0L
+                val end = requested?.last ?: (total - 1)
+                val length = (end - start + 1).coerceAtLeast(0)
                 val header = if (range != null) {
-                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-${total - 1}/$total\r\n"
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-$end/$total\r\n"
                 } else "HTTP/1.1 200 OK\r\n"
                 output.write(
-                    (header + "Content-Type: video/mp2t\r\nAccept-Ranges: bytes\r\nContent-Length: ${total - start}\r\n" +
+                    (header + "Content-Type: video/mp2t\r\nAccept-Ranges: bytes\r\nContent-Length: $length\r\n" +
                         "Connection: close\r\n\r\n").toByteArray(),
                 )
                 output.flush()
                 if (method == "HEAD") return
                 var skip = start
+                var remaining = length
                 val buffer = ByteArray(188 * 1024)
                 for ((index, part) in parts.withIndex()) {
-                    if (closed) break
+                    if (closed || remaining == 0L) break
                     if (skip >= sizes[index]) {
                         skip -= sizes[index]
                         continue
@@ -294,10 +303,11 @@ internal class LocalRecordingServer(private val root: () -> File) : Closeable {
                     RandomAccessFile(part, "r").use { file ->
                         file.seek(skip)
                         skip = 0
-                        while (!closed) {
-                            val count = file.read(buffer)
+                        while (!closed && remaining > 0) {
+                            val count = file.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
                             if (count < 0) break
                             output.write(buffer, 0, count)
+                            remaining -= count
                         }
                     }
                 }
@@ -316,8 +326,17 @@ internal class LocalRecordingServer(private val root: () -> File) : Closeable {
     }
 
     companion object {
-        /** „bytes=123-” albo „bytes=123-456” → 123. */
-        fun parseRangeStart(value: String?): Long? =
-            value?.let { Regex("bytes=(\\d+)-").find(it)?.groupValues?.get(1)?.toLongOrNull() }
+        fun parseRange(value: String, total: Long): LongRange? {
+            if (total <= 0) return null
+            val match = Regex("bytes=(\\d*)-(\\d*)", RegexOption.IGNORE_CASE).matchEntire(value.trim()) ?: return null
+            val (first, last) = match.destructured
+            if (first.isEmpty()) {
+                val suffix = last.toLongOrNull()?.takeIf { it > 0 } ?: return null
+                return (total - suffix.coerceAtMost(total))..(total - 1)
+            }
+            val start = first.toLongOrNull()?.takeIf { it < total } ?: return null
+            val end = if (last.isEmpty()) total - 1 else last.toLongOrNull()?.coerceAtMost(total - 1) ?: return null
+            return if (end < start) null else start..end
+        }
     }
 }

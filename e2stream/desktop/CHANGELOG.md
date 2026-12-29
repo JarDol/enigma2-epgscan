@@ -3,6 +3,11 @@
 Sekcja `## X.Y.Z` jest opisem wydania testowego `e2stream-windows-X.Y.Z-test` na GitHubie.
 Workflow bierze wersję z `packageVersion` w `build.gradle.kts` i publikuje tylko wtedy, gdy ta sekcja istnieje.
 
+## 0.7.15
+
+- Naprawiono przewijanie i wznawianie nagrań lokalnych oraz z dekodera, również z włączonym podglądem przewijania.
+- Poprawiono obsługę zakresów HTTP dla nagrań lokalnych. Odtwarzanie kanałów i przewijanie timeshiftu nie zmieniają sposobu działania.
+
 ## 0.7.14
 
 - Wskazówki w oknie EPG informują o przewijaniu opisu tylko wtedy, gdy opis nie mieści się w oknie; nawigacja akcji jest pokazywana, gdy dostępnych jest kilka akcji.

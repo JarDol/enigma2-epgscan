@@ -125,6 +125,14 @@ class SettingsModelTest {
     }
 
     @Test
+    fun recordingDemuxDoesNotChangeLiveOrTimeshiftPlayback() {
+        assertTrue(":demux=avformat" in vlcMediaOptions(DesktopConfig(), recording = true))
+        assertTrue(":demux=avformat" in vlcMediaOptions(DesktopConfig(), audioEnabled = false, recording = true))
+        assertFalse(":demux=avformat" in vlcMediaOptions(DesktopConfig()))
+        assertFalse(":demux=avformat" in vlcMediaOptions(DesktopConfig(), audioEnabled = false))
+    }
+
+    @Test
     fun framePacerLimitsPublishedFramesButAllowsImmediateFirstFrame() {
         val pacer = FramePacer()
         assertTrue(pacer.shouldPublish(1_000, 2_000))
